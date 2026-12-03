@@ -1145,3 +1145,6 @@ details.el-group .el-sub { font-weight: 400; }
 .rt-prev { margin-top: 6px; padding: 6px 10px; border-left: 3px solid var(--blue2); background: #f6f8fb; border-radius: 6px; font-size: .92rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rt-prev-label { color: var(--muted); font-size: .8rem; }
 .orig strong, .rt-prev strong { font-weight: 700; }
+/* v2.24.1: elegir la cuenta de Google del servicio de correo */
+.acc-pick { gap: 4px; }
+.acc-pick select { width: 100%; }

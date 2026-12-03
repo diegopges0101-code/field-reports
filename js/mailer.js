@@ -28,6 +28,44 @@ export function fromText() {
   return [`Sale desde tu Gmail (${acc}).`, mine && acc.toLowerCase() !== mine ? `Ojo: en la app eres ${state.user.email}.` : ''].filter(Boolean);
 }
 
+/*
+ * v2.24.1: elegir con qué cuenta de Google se abre el servicio de correo (en este dispositivo).
+ * Con varias cuentas abiertas, Google abre el servicio con la primera (u/0). Se puede pedir otra:
+ *  · «d:dominio» → https://script.google.com/a/macros/<dominio>/s/<id>/exec (la cuenta de ese dominio de Google Workspace)
+ *  · «u:N»       → https://script.google.com/macros/u/<N>/s/<id>/exec (la cuenta n.º N+1 del navegador)
+ *  · ''          → la dirección tal cual está configurada (como hasta ahora)
+ */
+const LS = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* */ } } };
+const ACC_KEY = 'fr_mailer_acc', GACC_KEY = 'fr_mailer_gacc';
+const CONSUMER = /^(gmail|googlemail)\.com$/i;
+const domainOf = (e) => (String(e || '').toLowerCase().match(/@([a-z0-9.-]+\.[a-z]{2,})$/) || [])[1] || '';
+/** Dominios de empresa que se ofrecen: el de la cuenta de Google que se conectó, el de la dirección configurada y los de la app. */
+function workDomains() {
+  const conf = (mailerUrl().match(/\/a\/macros\/([^/]+)\//) || [])[1] || '';
+  const list = [domainOf(LS.get(GACC_KEY)), conf.toLowerCase(), domainOf(state.user?.mail_from), domainOf(state.user?.email)];
+  return [...new Set(list.filter((d) => d && !CONSUMER.test(d)))];
+}
+/** Dirección del servicio con la cuenta elegida en este dispositivo. */
+function targetUrl(url) {
+  const id = (url.match(/\/s\/([\w-]+)\/exec$/) || [])[1];
+  const c = LS.get(ACC_KEY);
+  if (!id || !c) return url;
+  if (c.startsWith('d:') && /^[a-z0-9.-]+$/.test(c.slice(2))) return `https://script.google.com/a/macros/${c.slice(2)}/s/${id}/exec`;
+  if (/^u:[0-9]$/.test(c)) return `https://script.google.com/macros/u/${c.slice(2)}/s/${id}/exec`;
+  return url;
+}
+/** Selector «Cuenta de Google» (se guarda en este dispositivo y vale para la próxima vez). */
+function accountPicker() {
+  const cur = LS.get(ACC_KEY);
+  const opts = [['', 'La primera del navegador (como hasta ahora)'],
+    ...workDomains().map((d) => [`d:${d}`, `La del trabajo (@${d})`]),
+    ...[0, 1, 2, 3].map((n) => [`u:${n}`, `La cuenta n.º ${n + 1} del navegador`])];
+  if (cur && !opts.some(([v]) => v === cur)) opts.push([cur, cur.startsWith('d:') ? `La del trabajo (@${cur.slice(2)})` : cur]);
+  const sel = h('select', { onchange: (e) => LS.set(ACC_KEY, e.target.value) }, opts.map(([v, t]) => h('option', { value: v, selected: v === cur }, t)));
+  return h('label', { class: 'stack acc-pick' }, h('span', { class: 'small' }, 'Cuenta de Google con la que abrir'), sel,
+    h('span', { class: 'muted small' }, 'Si tienes varias cuentas (la personal y la del trabajo) y Google da error o abre la que no es, elige aquí la del trabajo y pulsa otra vez.'));
+}
+
 const bytesOf = async (blob) => new Uint8Array(await blob.arrayBuffer());
 const toB64 = async (blob) => bytesToB64(await bytesOf(blob));
 const sentences = (lines) => (lines || []).filter(Boolean).flatMap((x, i) => (i ? [' ', String(x)] : [String(x)]));
@@ -64,7 +102,8 @@ export function accountHelp() {
     h('summary', {}, '¿Google da error o no te deja usar la cuenta del trabajo?'),
     h('p', { class: 'small' }, sentences(['Es un fallo de Google: si el navegador tiene abiertas varias cuentas de Google, el servicio de correo solo funciona con la primera.',
       'Si dice que la aplicación «no es segura» o «no está verificada», estás entrando con otra cuenta (por ejemplo, la personal).'])),
-    h('p', { class: 'small' }, 'Solución: que la cuenta del trabajo sea la única, o la primera, en el navegador con el que usas la app.'),
+    h('p', { class: 'small' }, 'Lo primero: elige arriba, en «Cuenta de Google con la que abrir», la del trabajo (o prueba con la n.º 2, la n.º 3…) y pulsa «Abrir otra vez».'),
+    h('p', { class: 'small' }, 'Si aun así no va: que la cuenta del trabajo sea la única, o la primera, en el navegador con el que usas la app.'),
     h('ol', { class: 'small' }, steps.map((x) => h('li', {}, x))),
     // se abre igual que el servicio de correo: en el mismo navegador (o la misma hoja del iPhone) con sus mismas sesiones
     android ? null : h('button', { type: 'button', class: 'btn small', onclick: () => openNewTab('https://accounts.google.com/') }, 'Abrir mi cuenta de Google'));
@@ -93,7 +132,7 @@ function googleStep({ title, lines, button, open, ticket }) {
       helpTimer = setTimeout(() => { if (!finished) help.open = true; }, 25000); // si tarda, lo más probable es el fallo de las cuentas
       poll();
     } }, button);
-    const m = modal(title, h('div', { class: 'stack' }, h('p', {}, sentences(lines)), status, again, help),
+    const m = modal(title, h('div', { class: 'stack' }, h('p', {}, sentences(lines)), accountPicker(), status, again, help),
       [h('button', { class: 'btn', onclick: () => finish({ status: started ? 'unknown' : 'cancelled' }) }, 'Cerrar'), go]);
     const t0 = Date.now();
     async function poll() {
@@ -104,6 +143,7 @@ function googleStep({ title, lines, button, open, ticket }) {
         if (Date.now() - t0 > 10 * 60000) return finish({ status: 'unknown' });
         try {
           const st = await api('mailTicketStatus', { ticket }, { timeout: 20000 });
+          if (st.status === 'done' && st.account) LS.set(GACC_KEY, st.account); // para ofrecer su dominio la próxima vez
           if (st.status === 'done' || st.status === 'failed') return finish(st);
         } catch (e) { if (/caducado|no existe/.test(e.message)) return finish({ status: 'unknown' }); }
       }
@@ -127,7 +167,7 @@ export async function connectMailer() {
   const { ticket, url } = await api('mailTicket', { kind: 'hello' });
   const st = await googleStep({ ticket, title: 'Conectar tu Gmail',
     lines: ['Solo la primera vez: se abrirá Google para que permitas a la app enviar correos y crear borradores desde tu cuenta.', 'La app no lee tu correo.'],
-    button: 'Abrir Google', open: () => openNewTab(`${url}?t=${encodeURIComponent(ticket)}`) });
+    button: 'Abrir Google', open: () => openNewTab(`${targetUrl(url)}?t=${encodeURIComponent(ticket)}`) });
   if (st.status === 'done') { state.user.mail_from = st.from || st.account; return true; }
   if (st.status === 'failed') throw new Error(st.error);
   return false;
@@ -140,7 +180,7 @@ async function viaMailer(kind, { reportId, to, cc, bcc, subject, body, files, ch
   // sin From: lo pone el servicio, con la dirección de la app si la cuenta puede enviar como ella (alias «Enviar como»)
   const mime = btoa(buildMime({ to, cc, bcc, subject, body, attachments }));
   const { ticket, url } = await api('mailTicket', { kind, reportId, channel, to });
-  const st = await googleStep({ ticket, title, lines: [...(lines || []), ...fromText()], button, open: () => postNewTab(url, { t: ticket, mime }) });
+  const st = await googleStep({ ticket, title, lines: [...(lines || []), ...fromText()], button, open: () => postNewTab(targetUrl(url), { t: ticket, mime }) });
   if (st.status === 'cancelled') return null;
   if (st.status === 'failed') throw new Error(st.error || 'Google no lo ha enviado');
   if (st.status !== 'done') throw new Error('No hemos podido confirmar el envío. Mira la pestaña de Google que se abrió, o tus «Enviados», antes de repetirlo.');
