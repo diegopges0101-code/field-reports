@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#ffffff" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="PRUEBA" />
+  <title>PRUEBA · Orbius Field Reports</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/favicon-64.png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="css/app.css" />
+  <!-- v2.21: solo los módulos del arranque (el resto se carga al abrir cada pantalla) -->
+  <link rel="modulepreload" href="js/app.js" />
+  <link rel="modulepreload" href="js/api.js" />
+  <link rel="modulepreload" href="js/config.js" />
+  <link rel="modulepreload" href="js/db.js" />
+  <link rel="modulepreload" href="js/elements.js" />
+  <link rel="modulepreload" href="js/i18n.js" />
+  <link rel="modulepreload" href="js/icons.js" />
+  <link rel="modulepreload" href="js/merge.js" />
+  <link rel="modulepreload" href="js/perms.js" />
+  <link rel="modulepreload" href="js/store.js" />
+  <link rel="modulepreload" href="js/svg.js" />
+  <link rel="modulepreload" href="js/teams.js" />
+  <link rel="modulepreload" href="js/templates.js" />
+  <link rel="modulepreload" href="js/ui.js" />
+  <link rel="modulepreload" href="js/views/list.js" />
+</head>
+<body>
+  <div style="position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b91c1c;color:#fff;font:600 12px/1.6 system-ui,sans-serif;text-align:center;pointer-events:none;padding-bottom:env(safe-area-inset-bottom)">PRUEBA · servidor nuevo (Supabase) · los cambios aquí no cuentan</div>
+  <!-- Esqueleto visible al instante mientras arranca la app -->
+  <script>try{if(!localStorage.getItem('frs_token'))document.documentElement.className='boot-login'}catch(e){}</script>
+  <div id="app"><div class="shell"><header class="topbar"><span class="brand"><span>Field Reports</span></span></header>
+    <main class="page"><div class="new-buttons"><div class="skel" style="height:76px"></div><div class="skel" style="height:76px"></div></div>
+    <div class="skel skel-row"></div><div class="skel skel-row"></div><div class="skel skel-row"></div><div class="skel skel-row"></div></main></div></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
