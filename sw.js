@@ -1,22 +1,74 @@
 // Service worker: la app se abre desde la memoria del móvil al instante (y sin cobertura).
 // Los archivos de la app (FILES) salen SOLO de la caché de su versión, que se llena entera al instalarse: una versión
-// nunca mezcla archivos de otra. La siguiente llega con su propio service worker. Sube este número al publicar cambios.
-const CACHE = 'field-reports-v2.12.1';
-const FILES = [
-  './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'vendor/pdf-lib.min.js',
-  'js/app.js', 'js/api.js', 'js/config.js', 'js/db.js', 'js/english.js', 'js/fields.js', 'js/pdf.js',
-  'js/photos.js', 'js/annot.js', 'js/annot-editor.js', 'js/annot-geom.js', 'js/icons.js', 'js/svg.js', 'js/geo.js', 'js/stickers.js', 'js/ai.js', 'js/i18n.js', 'js/i18n-dict.js', 'js/store.js', 'js/templates.js', 'js/ui.js', 'js/multi.js', 'js/merge.js', 'js/views/conflicts.js',
-  'js/views/list.js', 'js/views/editor.js', 'js/views/outputs.js', 'js/views/admin.js',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-64.png',
-];
+// nunca mezcla archivos de otra.
+// v2.21: cada archivo lleva la huella (SHA-1) de su contenido. Al llegar una versión nueva solo se descargan los
+// archivos que han cambiado (los demás se copian de la caché anterior) y cada descarga se comprueba contra su huella:
+// si GitHub aún sirviera un archivo viejo, se pide otra vez y, si sigue sin cuadrar, la versión nueva espera y la
+// app sigue con la anterior, entera. FILES lo genera tools/stamp-sw.mjs: no se edita a mano.
+// @files-start
+const VERSION = 'v2.24.0';
+const FILES = { "./": "dc1be21c055f", "css/app.css": "92d7db92989d", "icons/apple-touch-icon.png": "b0eb8b05615f", "icons/favicon-64.png": "a729c3239528", "icons/icon-192.png": "2483c6109e58", "icons/icon-512.png": "1f0c6beb5248", "icons/icon-maskable-512.png": "b49a2dbe6011", "index.html": "dc1be21c055f", "js/ai.js": "d0bee008b34e", "js/annot-editor.js": "4b90d33c600c", "js/annot-geom.js": "9c2f8e1fd16e", "js/annot.js": "1a5b53f566d6", "js/api.js": "9aed222552a1", "js/app.js": "11c5bc7f51f3", "js/assign-text.js": "c9c058a43bf5", "js/assignment.js": "48b6d79a5ff1", "js/config.js": "", "js/db.js": "8638bd8310e7", "js/elements.js": "945ab34aa076", "js/english.js": "e6f3928a742c", "js/fields.js": "76ae6e14d81b", "js/geo.js": "2f9603f8c751", "js/i18n-dict.js": "b60051eb5cf1", "js/i18n.js": "c379bf5ea050", "js/icons.js": "3a4db2cb5ce3", "js/mailer.js": "8ceb5938a84a", "js/marks.js": "860297d2a6a6", "js/merge.js": "afd49025331d", "js/mime.js": "9ce468ee0bf2", "js/multi.js": "7af6fd59ea9a", "js/pdf.js": "5c72ea6e9f38", "js/perms.js": "3706e645112f", "js/photos.js": "e7ccb6f78dfc", "js/richtext.js": "866004d9c075", "js/serial.js": "df2287745bcf", "js/sig-codec.js": "222c92f35013", "js/signature.js": "81e643e92e4e", "js/stickers.js": "9bbcca2c4840", "js/store.js": "5d621bff59d0", "js/svg.js": "a9077155393d", "js/sw.js": "b461c2245dee", "js/tasks.js": "245b9fb6f2c0", "js/teams.js": "e7134a655133", "js/templates.js": "905749e1fd6b", "js/ui.js": "6c6781776aa2", "js/units.js": "c7c9ef81970a", "js/version.js": "3582a74531cb", "js/views/admin.js": "24464ae5d4b2", "js/views/editor.js": "89a28c54e9ad", "js/views/list.js": "87ca40b79bb9", "js/views/outputs.js": "5e67cd95df62", "js/views/stats.js": "d978b55f9e64", "js/views/teams.js": "19a37da4f67b", "js/worklog.js": "b41d09c5da71", "manifest.webmanifest": "ab471071cace", "vendor/pdf-lib.min.js": "0fe9d5550429" };
+// @files-end
+const CACHE = 'field-reports-' + VERSION;
+const MANIFEST = '__files__'; // la lista con huellas de esta versión, guardada en su caché
+const UNVERIFIED = new Set(['js/config.js']); // la configuración de cada instalación: se descarga siempre, sin huella
+
+async function sha(buf) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-1', buf));
+  return [...d].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12);
+}
+async function fetchChecked(file, hash) {
+  // 1.º normal (sin la caché HTTP del navegador); 2.º con ?v= por si un servidor intermedio guarda la copia anterior
+  for (const url of [file, `${file}${file.includes('?') ? '&' : '?'}v=${hash || Date.now()}`]) {
+    const res = await fetch(new Request(url, { cache: 'reload' })).catch(() => null);
+    if (!res || !res.ok) continue;
+    const buf = await res.arrayBuffer();
+    if (hash && UNVERIFIED.has(file) === false && (await sha(buf)) !== hash) continue;
+    return new Response(buf, { status: 200, headers: { 'content-type': res.headers.get('content-type') || 'application/octet-stream' } });
+  }
+  throw new Error(`No se pudo descargar bien ${file}`);
+}
+/** Hasta n tareas a la vez (no saturar una conexión mala). */
+async function pool(items, n, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
+}
+
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    try {
+    // lo que ya tenemos de versiones anteriores, con su huella
+    const olds = [];
+    for (const k of await caches.keys()) {
+      if (k === CACHE || !k.startsWith('field-reports-')) continue;
+      const c = await caches.open(k);
+      const m = await c.match(MANIFEST);
+      if (m) olds.push({ c, files: await m.json().catch(() => ({})) });
+    }
+    await pool(Object.entries(FILES), 4, async ([file, hash]) => {
+      if (hash && !UNVERIFIED.has(file)) {
+        for (const o of olds) {
+          if (o.files[file] !== hash) continue;
+          const hit = await o.c.match(file);
+          if (hit) { await cache.put(file, hit); return; }
+        }
+      }
+      await cache.put(file, await fetchChecked(file, hash));
+    });
+    await cache.put(MANIFEST, new Response(JSON.stringify(FILES), { headers: { 'content-type': 'application/json' } }));
+    } catch (err) {
+      await caches.delete(CACHE); // a medias no sirve: se vuelve a intentar entera en la próxima comprobación
+      throw err;
+    }
+    await self.skipWaiting();
+  })());
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 // Rutas de FILES (sin ?búsqueda), para reconocerlas en cada petición
-const PRECACHED = new Set(FILES.map((f) => new URL(f, self.location).pathname));
+const PRECACHED = new Set(Object.keys(FILES).map((f) => new URL(f, self.location).pathname));
 const offline = () => new Response('Sin conexión', { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);

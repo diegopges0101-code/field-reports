@@ -386,7 +386,9 @@ const serviceStep = (isSurvey) => ({
     { key: 'country_code', type: 'text', label: 'Código de país', placeholder: 'FR', half: true },
     { key: 'start_time', type: 'time', label: 'Hora inicio', half: true },
     { key: 'end_time', type: 'time', label: 'Hora fin', half: true },
-    { key: 'technicians', type: 'people', label: 'Técnicos', required: true, allowOther: true },
+    // v2.24: basta con técnicos O supervisor (puede ir solo el supervisor); obligatorio solo si no hay ninguno de los dos
+    { key: 'technicians', type: 'people', label: 'Técnicos', allowOther: true,
+      requiredIf: (d) => !(d.supervisor?.ids?.length || d.supervisor?.other), missingLabel: 'Técnicos o supervisor' },
     { key: 'supervisor', type: 'people', label: 'Supervisor / responsable' },
     { key: 'client_contact', type: 'text', label: 'Contacto del cliente en sitio', half: true },
     { key: 'recipient_email', type: 'email', label: 'Email destinatario del informe', half: true },
@@ -713,7 +715,7 @@ export function missingRequired(t, d) {
     const empty = v == null || v === '' || (Array.isArray(v) && v.length === 0)
       || (typeof v === 'object' && !Array.isArray(v) && 'values' in v && !v.values?.length && !v.other)
       || (f.type === 'people' && !(v?.ids?.length || v?.other));
-    if (empty) out.push({ step: s.title, label: f.labelFor ? f.labelFor(d) : f.label });
+    if (empty) out.push({ step: s.title, label: f.missingLabel || (f.labelFor ? f.labelFor(d) : f.label) });
   }
   return out;
 }

@@ -10,6 +10,7 @@ import { readSerial } from './serial.js';
 import { api } from './api.js';
 import { reverseGeocode, parseCoords, GEO_KEYS } from './geo.js';
 import { aiFieldButton } from './ai.js';
+import { richText } from './richtext.js';
 import { speechLang, tr, locale } from './i18n.js';
 import { signatureField } from './signature.js';
 import { antennaUnits, unitValues, unitData, unitFilled } from './units.js';
@@ -41,7 +42,7 @@ export function renderField(f, ctx) {
     case 'textarea': {
       const ta = h('textarea', { rows: 3, placeholder: f.placeholder || 'Puedes escribir o dictar en español; se traducirá al inglés', disabled: ro, oninput: (e) => set(e.target.value) }, v ?? '');
       const mic = ro ? null : micButton(ta, (txt) => set(txt));
-      return wrap(h('div', { class: 'with-mic' }, ta, mic, ro || f.noAi ? null : aiFieldButton(ctx, f), mic?._live));
+      return wrap(richText(ta, h('div', { class: 'with-mic' }, ta, mic, ro || f.noAi ? null : aiFieldButton(ctx, f), mic?._live)));
     }
     case 'number':
       return wrap(h('input', { type: 'number', inputmode: 'decimal', step: 'any', value: v ?? '', disabled: ro, oninput: (e) => set(e.target.value === '' ? '' : Number(e.target.value)) }));
@@ -582,7 +583,7 @@ function antennaTests(ctx, ro) {
       h('div', {}, h('div', { class: 'sublabel' }, 'Estado'), sel(b.key, 'status', OPT.starlinkStatus)),
       h('div', {}, h('div', { class: 'sublabel' }, 'Obstrucciones'), sel(b.key, 'obstructions', OPT.obstructions))),
     h('div', { class: 'grid3 mt' }, numIn(b.key, 'down', 'Descarga (Mbps)'), numIn(b.key, 'up', 'Subida (Mbps)'), numIn(b.key, 'latency', 'Latencia (ms)')),
-    h('textarea', { class: 'mt', rows: 2, placeholder: 'Notas de esta antena (opcional)', disabled: ro, oninput: (e) => set(b.key, { notes: e.target.value }, false) }, (all[b.key] || {}).notes || ''))));
+    h('div', { class: 'mt' }, richText(h('textarea', { rows: 2, placeholder: 'Notas de esta antena (opcional)', disabled: ro, oninput: (e) => set(b.key, { notes: e.target.value }, false) }, (all[b.key] || {}).notes || ''))))));
 }
 
 function segmentsEditor(rows, ro, onChange, dc = () => ({})) {
@@ -877,7 +878,7 @@ function workLog(ctx, rows0, roAll, onChange0, dc = () => ({})) {
   const area = (e, key, label, placeholder, mic, ro) => {
     const ta = h('textarea', { rows: 2, placeholder, disabled: ro, oninput: (ev) => setRow(e.id, { [key]: ev.target.value }, false) }, e[key] ?? '');
     const m = mic && !ro ? micButton(ta, (txt) => setRow(e.id, { [key]: txt }, false)) : null;
-    return h('div', { class: 'mt' }, h('div', { class: 'sublabel' }, label), m ? h('div', { class: 'with-mic' }, ta, m, m._live) : ta);
+    return h('div', { class: 'mt' }, h('div', { class: 'sublabel' }, label), richText(ta, m ? h('div', { class: 'with-mic' }, ta, m, m._live) : ta));
   };
   const cards = sortedLog(rows).map((e) => {
     const ro = roAll || !entryEditable(e, me, boss);
@@ -1055,7 +1056,7 @@ function repeatGroup(f, rows0, ro, onChange0, dc = () => ({})) {
       case 'textarea': {
         const ta = h('textarea', { rows: 2, placeholder: c.placeholder || '', disabled: ro, oninput: (e) => set(e.target.value) }, v ?? '');
         const m = ro ? null : micButton(ta, (txt) => set(txt));
-        return m ? h('div', { class: 'with-mic' }, ta, m, m._live) : ta;
+        return richText(ta, m ? h('div', { class: 'with-mic' }, ta, m, m._live) : ta);
       }
       case 'number':
         return numIn(v, ro, (n) => set(n), { min: undefined });

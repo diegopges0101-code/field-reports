@@ -1,6 +1,7 @@
 // v2.17 (fase 5): tareas sueltas dentro de un trabajo.
 // Las pone el jefe de equipo o el supervisor; cada participante las marca (hecha / no aplica) con una nota.
 // Solo salen en la versión interna. El servidor 2.6.0 impide que alguien que no gestiona el trabajo las cree o las cambie.
+import { richText } from './richtext.js';
 import { h, uid } from './ui.js';
 import { state } from './store.js';
 import { manages, isMine, assignable, personName, reportPeople, teamsOnServer, dotParts, uiDate as formatDate } from './teams.js';
@@ -40,13 +41,13 @@ export function tasksField(ctx, rows0, ro, onChange) {
             h('div', {}, h('div', { class: 'sublabel' }, 'Para'), h('select', { onchange: (e) => patch(t.id, { to: e.target.value }, true) },
               h('option', { value: '' }, '— Elegir —'), who().map((p) => h('option', { value: p.id, selected: p.id === t.to }, p.name)))),
             h('div', {}, h('div', { class: 'sublabel' }, 'Fecha límite'), h('input', { type: 'date', value: t.due || '', onchange: (e) => patch(t.id, { due: e.target.value }) })),
-            h('div', { class: 'rep-wide' }, h('div', { class: 'sublabel' }, 'Detalle'), h('textarea', { rows: 2, oninput: (e) => patch(t.id, { detail: e.target.value }) }, t.detail || ''))]
+            h('div', { class: 'rep-wide' }, h('div', { class: 'sublabel' }, 'Detalle'), richText(h('textarea', { rows: 2, oninput: (e) => patch(t.id, { detail: e.target.value }) }, t.detail || '')))]
           : [h('div', { class: 'rep-wide' }, fixed('Qué hay que hacer', t.title)),
             fixed('Para', personName(t.to)), fixed('Fecha límite', t.due ? formatDate(t.due) : ''),
             t.detail ? h('div', { class: 'rep-wide' }, fixed('Detalle', t.detail)) : null],
         h('div', { class: 'rep-wide' }, h('div', { class: 'sublabel' }, 'Estado'), seg),
         h('div', { class: 'rep-wide' }, h('div', { class: 'sublabel' }, 'Nota al cerrarla'),
-          h('textarea', { rows: 2, disabled: !canMark, placeholder: 'Qué se hizo, qué se encontró…', oninput: (e) => patch(t.id, { note: e.target.value }) }, t.note || '')),
+          richText(h('textarea', { rows: 2, disabled: !canMark, placeholder: 'Qué se hizo, qué se encontró…', oninput: (e) => patch(t.id, { note: e.target.value }) }, t.note || ''))),
         t.by ? h('div', { class: 'rep-wide muted tiny' }, dotParts([`Puesta por ${personName(t.by) || '—'}`, t.done_at ? `cerrada el ${formatDate(t.done_at)}${t.done_by ? ` por ${personName(t.done_by)}` : ''}` : ''])) : null));
   };
   return h('div', { class: 'stack' },

@@ -33,6 +33,44 @@ const toB64 = async (blob) => bytesToB64(await bytesOf(blob));
 const sentences = (lines) => (lines || []).filter(Boolean).flatMap((x, i) => (i ? [' ', String(x)] : [String(x)]));
 
 /**
+ * v2.23: qué hacer cuando Google no deja usar la cuenta del trabajo. Es un fallo de Google con los servicios de
+ * Apps Script que se ejecutan con la cuenta de quien los abre: con varias cuentas abiertas en el navegador, solo
+ * funciona la primera (la de «u/0»). Se explica para el dispositivo que se está usando.
+ */
+export function accountHelp() {
+  const ua = navigator.userAgent || '';
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const android = /Android/i.test(ua);
+  // iPhone: la app de la pantalla de inicio tiene sus propias sesiones de Google (no las de Safari; Safari solo se las
+  // copia al añadir el icono), y Google se abre en una hoja dentro de la app. Por eso se arregla desde aquí, con el botón,
+  // que abre la cuenta de Google en esa misma hoja.
+  const steps = ios ? [
+    'En el iPhone, la app tiene sus propias sesiones de Google, distintas de las de Safari: hay que hacerlo desde aquí.',
+    'Pulsa «Abrir mi cuenta de Google».',
+    'Toca tu foto (arriba a la derecha) → «Cerrar sesión en todas las cuentas».',
+    'Inicia sesión solo con la cuenta del trabajo y cierra esa ventana (X).',
+    'Vuelve aquí y pulsa «Abrir otra vez».',
+  ] : android ? [
+    'Lo más sencillo: usa la app en otro navegador (por ejemplo Firefox, Edge o Samsung Internet) e inicia sesión en Google solo con la cuenta del trabajo.',
+    'Abre en ese navegador la dirección de la app e instálala desde su menú («Añadir a pantalla de inicio»).',
+    'Usa siempre ese icono para la app y vuelve a conectar tu Gmail desde ahí.',
+  ] : [
+    'Lo más sencillo: crea un perfil del navegador solo para el trabajo (en Chrome o Edge: tu foto, arriba a la derecha → «Añadir»).',
+    'Entra en ese perfil solo con la cuenta del trabajo y abre allí la app.',
+    'O bien: pulsa «Abrir mi cuenta de Google», «Cerrar sesión en todas las cuentas» y entra primero con la del trabajo (las demás puedes añadirlas después).',
+    'Después, vuelve aquí y pulsa «Abrir otra vez».',
+  ];
+  return h('details', { class: 'acc-help' },
+    h('summary', {}, '¿Google da error o no te deja usar la cuenta del trabajo?'),
+    h('p', { class: 'small' }, sentences(['Es un fallo de Google: si el navegador tiene abiertas varias cuentas de Google, el servicio de correo solo funciona con la primera.',
+      'Si dice que la aplicación «no es segura» o «no está verificada», estás entrando con otra cuenta (por ejemplo, la personal).'])),
+    h('p', { class: 'small' }, 'Solución: que la cuenta del trabajo sea la única, o la primera, en el navegador con el que usas la app.'),
+    h('ol', { class: 'small' }, steps.map((x) => h('li', {}, x))),
+    // se abre igual que el servicio de correo: en el mismo navegador (o la misma hoja del iPhone) con sus mismas sesiones
+    android ? null : h('button', { type: 'button', class: 'btn small', onclick: () => openNewTab('https://accounts.google.com/') }, 'Abrir mi cuenta de Google'));
+}
+
+/**
  * Ventana con un paso que el usuario tiene que dar en Google (dar permiso, enviar, crear el borrador).
  * open(): lo que hace el botón, SIN esperas (el navegador solo deja abrir pestañas dentro del clic).
  * Después pregunta al servidor por el vale hasta que el servicio responde o el usuario cierra la ventana.
@@ -43,16 +81,19 @@ function googleStep({ title, lines, button, open, ticket }) {
   return new Promise((resolve) => {
     const status = h('p', { class: 'muted small', hidden: true });
     const again = h('p', { class: 'muted small', hidden: true }, 'Si Google te pidió permiso y aquí no avanza, pulsa otra vez el botón.');
-    let started = false, finished = false;
-    const finish = (r) => { if (finished) return; finished = true; m.close(); resolve(r); };
+    const help = accountHelp(); help.hidden = true;
+    let started = false, finished = false, helpTimer = 0;
+    const finish = (r) => { if (finished) return; finished = true; clearTimeout(helpTimer); m.close(); resolve(r); };
     const go = h('button', { class: 'btn primary', onclick: () => {
       open(); // primero, dentro del clic
       if (started) return;
       started = true; go.textContent = 'Abrir otra vez'; go.classList.remove('primary');
       status.textContent = 'Esperando a Google… Termina en la pestaña que se ha abierto.'; status.hidden = false; again.hidden = false;
+      help.hidden = false;
+      helpTimer = setTimeout(() => { if (!finished) help.open = true; }, 25000); // si tarda, lo más probable es el fallo de las cuentas
       poll();
     } }, button);
-    const m = modal(title, h('div', { class: 'stack' }, h('p', {}, sentences(lines)), status, again),
+    const m = modal(title, h('div', { class: 'stack' }, h('p', {}, sentences(lines)), status, again, help),
       [h('button', { class: 'btn', onclick: () => finish({ status: started ? 'unknown' : 'cancelled' }) }, 'Cerrar'), go]);
     const t0 = Date.now();
     async function poll() {

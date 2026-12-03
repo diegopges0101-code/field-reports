@@ -136,10 +136,11 @@ export async function listView(page) {
   };
   drawTabs();
 
-  const q = h('input', { type: 'search', placeholder: 'Buscar nº, cliente, sitio, nº de serie…', value: filters.q, oninput: (e) => { filters.q = e.target.value; debounce(); } });
+  const q = h('input', { type: 'search', placeholder: 'Buscar Case, nº, cliente, sitio, nº de serie…', value: filters.q, oninput: (e) => { filters.q = e.target.value; debounce(); } });
   const sel = (key, opts) => h('select', { onchange: (e) => { filters[key] = e.target.value; load(); } }, opts.map(([v, l]) => h('option', { value: v, selected: filters[key] === v }, l)));
 
-  page.append(
+  // append() escribe «null» si recibe null (técnicos: sin «Asignar trabajo»): se filtra
+  page.append(...[
     h('div', { class: 'new-buttons' },
       h('button', { class: 'big-btn survey', onclick: () => newReport('survey') }, h('span', { class: 'bb-ico' }, icon('survey', { size: 22 })), h('span', { class: 'bb-txt' }, 'Survey', h('small', {}, 'Visita previa')), icon('plus', { size: 18, cls: 'bb-plus' })),
       h('button', { class: 'big-btn install', onclick: chooseJob }, h('span', { class: 'bb-ico' }, icon('install', { size: 22 })), h('span', { class: 'bb-txt' }, 'Installation', h('small', {}, 'Informe de instalación')), icon('plus', { size: 18, cls: 'bb-plus' }))),
@@ -149,7 +150,7 @@ export async function listView(page) {
       sel('type', [['', 'Todos los tipos'], ['survey', 'Survey'], ['installation', 'Installation']]),
       sel('status', [['', 'Activos'], ...Object.entries(STATUS_LABEL)]),
       manager ? h('label', { class: 'checkbox' }, h('input', { type: 'checkbox', checked: filters.mine, onchange: (e) => { filters.mine = e.target.checked; load(); } }), 'Solo los míos') : null),
-    bar, listBox);
+    bar, listBox].filter(Boolean));
 
   let t;
   function debounce() { clearTimeout(t); t = setTimeout(load, 300); }
@@ -178,7 +179,7 @@ export async function listView(page) {
       if (my !== seq) return;
       if (!cached) {
         const local = await idb.all('reports');
-        await paint(local.map((r) => ({ id: r.id, number: r.number, type: r.type, status: r.status, client: r.data.client, site_code: r.data.site_code, site_name: r.data.site_name, report_date: r.data.date })), true);
+        await paint(local.map((r) => ({ id: r.id, number: r.number, type: r.type, status: r.status, client: r.data.client, ns_case: r.data.ns_case, site_code: r.data.site_code, site_name: r.data.site_name, report_date: r.data.date })), true);
       } else if (e.code === 'offline') listBox.prepend(h('div', { class: 'warn' }, 'Sin conexión: lista guardada en este dispositivo.'));
     } finally { if (my === seq) bar.hidden = true; }
   }
@@ -198,7 +199,7 @@ export async function listView(page) {
     const rows = [...rows0];
     // borradores nuevos aún no subidos
     if (!filters.view) local.filter((r) => r.isNew && !rows.some((x) => x.id === r.id)).forEach((r) =>
-      rows.unshift({ id: r.id, number: '', type: r.type, status: 'draft', client: r.data.client, site_code: r.data.site_code, site_name: r.data.site_name, report_date: r.data.date, isNew: true }));
+      rows.unshift({ id: r.id, number: '', type: r.type, status: 'draft', client: r.data.client, ns_case: r.data.ns_case, site_code: r.data.site_code, site_name: r.data.site_name, report_date: r.data.date, isNew: true }));
     // v2.16: borrar desde la lista (mismas reglas que el servidor: borradores propios, o cualquiera si eres administrador)
     const canDelete = (r) => (r.status === 'draft' && (r.isNew || can('reports.deleteAny') || r.created_by === state.user?.id))
       || (r.status === 'assigned' && (can('reports.deleteAny') || r.created_by === state.user?.id)); // v2.17: quien lo asignó
@@ -209,13 +210,16 @@ export async function listView(page) {
       const bits = [to.length ? `Para: ${to.join(', ')}` : '', r.due_date ? `Fecha límite: ${formatDate(r.due_date)}` : '', mine ? 'Tienes tareas pendientes' : ''].filter(Boolean);
       return bits.length ? h('div', { class: 'small assign-line' }, dotParts(bits)) : null;
     };
+    // v2.23: el nº de Case va delante (el de este dispositivo si hay cambios sin subir; si no, el del servidor 2.11.0)
+    const caseOf = (r) => String((localData.get(r.id)?.ns_case ?? r.ns_case) || '').trim();
     listBox.innerHTML = '';
     if (offline) listBox.appendChild(h('div', { class: 'warn' }, 'Sin conexión: se muestran los informes guardados en este dispositivo.'));
     if (!rows.length) listBox.appendChild(h('p', { class: 'muted' }, filters.view === 'todo' ? 'No tienes trabajos pendientes.' : filters.view === 'approve' ? 'No hay nada esperando tu aprobación.' : 'No hay informes.'));
     rows.forEach((r) => listBox.appendChild(h('div', { class: 'list-row rep-row' },
       h('a', { href: `#/r/${r.id}`, class: 'grow' },
         h('div', { class: 'row between' },
-          h('strong', { class: 'grow' }, [r.site_code, r.site_name].filter(Boolean).join(' – ') || '(sin sitio)'),
+          h('strong', { class: 'grow' }, caseOf(r) ? h('span', { class: 'case-tag' }, `Case ${caseOf(r)}`) : null,
+            [r.site_code, r.site_name].filter(Boolean).join(' – ') || '(sin sitio)'),
           h('span', { class: `badge st-${r.status}` }, STATUS_LABEL[r.status] || r.status)),
         h('div', { class: 'muted small' }, [typeOf(r), r.number || 'nº pendiente', r.client, r.report_date].filter(Boolean).join(' · '),
           pendingIds.has(r.id) ? h('span', { class: 'badge warn tiny' }, 'por subir') : null),

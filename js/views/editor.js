@@ -1,3 +1,5 @@
+import { richText } from '../richtext.js';
+import { marksNodes } from '../marks.js';
 import { icon } from '../svg.js';
 import { h, toast, modal, fmtDateTime } from '../ui.js';
 import { api } from '../api.js';
@@ -270,9 +272,9 @@ function englishStep(r, readOnly) {
       const cur = r.english[it.path];
       box.appendChild(h('div', { class: 'card tr' },
         h('div', { class: 'row between' }, h('strong', {}, it.label), h('span', { class: `badge ${TR_LABEL[s][1]}` }, TR_LABEL[s][0])),
-        h('div', { class: 'orig' }, it.text),
-        h('textarea', { rows: 3, disabled: readOnly, placeholder: 'English text', oninput: (e) => { r.english = { ...r.english, [it.path]: { src: it.text, en: e.target.value, status: 'edited' } }; saveLocal(r); } },
-          cur && cur.src === it.text ? cur.en : '')));
+        h('div', { class: 'orig' }, marksNodes(it.text)),
+        richText(h('textarea', { rows: 3, disabled: readOnly, placeholder: 'English text', oninput: (e) => { r.english = { ...r.english, [it.path]: { src: it.text, en: e.target.value, status: 'edited' } }; saveLocal(r); } },
+          cur && cur.src === it.text ? cur.en : ''))));
     });
   };
   const translate = async (list, btn) => {

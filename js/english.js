@@ -3,6 +3,7 @@ import { photoElements, elementPhotoRank, PHOTO_SERIAL, STAGES } from './element
 import { LOG_KIND, logPeople, logTotals, sortedLog, entryHasContent, hoursOf, fmtHours, entryAuthor } from './worklog.js';
 import { oneValue, bandText } from './multi.js';
 import { antennaUnits, unitValues, unitData, unitPath, unitFilled } from './units.js';
+import { plainMarks } from './marks.js';
 /** Campos de las antenas 2, 3… con «Otro» que se traducen (textos descriptivos, no datos técnicos). */
 const EXTRA_TR = { role: 'Función', location: 'Emplazamiento', surface: 'Tipo de superficie' };
 /** Accesorios y dispositivos de antenas fuera de Starlink/Peplink (módem, BUC, LNB…). */
@@ -931,7 +932,7 @@ export function emailBody(m, opts) {
     L.push('', 'Best regards,');
     if (opts.signature)
         L.push(opts.signature);
-    return L.join('\n');
+    return plainMarks(L.join('\n')); // v2.24: **negrita** → *negrita*, __subrayado__ → _subrayado_ (texto plano)
 }
 // ---------- WhatsApp (compacto) ----------
 export function whatsappText(m) {
@@ -1014,5 +1015,5 @@ export function whatsappText(m) {
         L.push('', '*Signed off*');
         m.signatures.forEach((s) => L.push(`• ${s.who}: ${s.name}${s.role ? ` (${s.role})` : ''}`));
     }
-    return L.join('\n');
+    return plainMarks(L.join('\n')); // v2.24: *negrita*; WhatsApp no tiene subrayado → _cursiva_
 }

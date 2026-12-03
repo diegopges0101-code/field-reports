@@ -3,6 +3,7 @@
 //  Portada · Detalles · Contenido a 2 columnas · Fotos · "Page X of Y"
 // =====================================================================
 import { dataUrlToBytes } from './ui.js';
+import { parseMarks } from './marks.js';
 
 const W = 960, H = 540;
 const COL_W = 415, COL_X = [40, 505], TOP = 128, BOTTOM = 470; // zona útil de contenido
@@ -26,13 +27,20 @@ export function safe(s) {
     .replace(/[^\n\x20-\x7e\xa0-\xff]/g, (ch) => (WINANSI_EXTRA.includes(ch) ? ch : ch === '≈' ? '~' : ch === '≥' ? '>=' : ch === '≤' ? '<=' : '?'));
 }
 
-/** Corta texto (con tramos en negrita) en líneas que caben en "width". */
+/**
+ * Corta texto (con tramos en negrita) en líneas que caben en "width".
+ * v2.24: los textos pueden traer **negrita** y __subrayado__ del técnico: la negrita del técnico (strong) va en el
+ * color del texto (la de las etiquetas, en gris oscuro) y el subrayado se dibuja debajo (u).
+ */
 function wrapRuns(runs, width, fonts, size) {
   const words = [];
   runs.forEach((r) => {
-    safe(r.text).split(/(\n)/).forEach((part) => {
-      if (part === '\n') { words.push({ br: true }); return; }
-      part.split(/(\s+)/).filter((w) => w !== '').forEach((w) => words.push({ text: w, bold: !!r.bold }));
+    String(r.text ?? '').split(/(\n)/).forEach((line) => {
+      if (line === '\n') { words.push({ br: true }); return; }
+      parseMarks(line).forEach((pc) => {
+        const st = { bold: !!r.bold || pc.b, strong: pc.b && !r.bold, u: pc.u };
+        safe(pc.text).split(/(\s+)/).filter((w) => w !== '').forEach((w) => words.push({ text: w, ...st }));
+      });
     });
   });
   const lines = []; let cur = []; let curW = 0;
@@ -47,7 +55,7 @@ function wrapRuns(runs, width, fonts, size) {
     while (ww > width) {
       let i = w.text.length;
       while (i > 1 && (w.bold ? fonts.bold : fonts.reg).widthOfTextAtSize(w.text.slice(0, i), size) > width - curW) i--;
-      cur.push({ text: w.text.slice(0, i), bold: w.bold }); push();
+      cur.push({ ...w, text: w.text.slice(0, i) }); push();
       w.text = w.text.slice(i); ww = widthOf(w);
     }
     cur.push(w); curW += ww;
@@ -60,8 +68,11 @@ function drawRunsLine(page, line, x, yTop, fonts, size, color) {
   let cx = x;
   for (const w of line) {
     const f = w.bold ? fonts.bold : fonts.reg;
-    page.drawText(w.text, { x: cx, y: H - yTop - size, size, font: f, color: w.bold ? C.mid : color });
-    cx += f.widthOfTextAtSize(w.text, size);
+    const col = w.bold && !w.strong ? C.mid : color;
+    const ww = f.widthOfTextAtSize(w.text, size);
+    page.drawText(w.text, { x: cx, y: H - yTop - size, size, font: f, color: col });
+    if (w.u) { const y = H - yTop - size - size * 0.16; page.drawLine({ start: { x: cx, y }, end: { x: cx + ww, y }, thickness: Math.max(0.5, size * 0.06), color: col }); }
+    cx += ww;
   }
 }
 

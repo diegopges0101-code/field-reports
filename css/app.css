@@ -381,6 +381,8 @@ input[type=checkbox], input[type=radio] { accent-color: var(--ink); box-shadow: 
 .list-row .muted.small { margin-top: 3px; font-size: .8rem; }
 .rep-row .btn.small { width: 38px; padding: 0; box-shadow: none; border-color: transparent; color: var(--muted); }
 .rep-row .btn.small:hover { color: var(--ink); border-color: var(--line); }
+/* v2.23: nº de Case delante del sitio en la lista */
+.case-tag { display: inline-block; margin-right: 8px; padding: 1px 8px; border-radius: 6px; background: var(--ink); color: #fff; font-size: .8rem; font-weight: 700; letter-spacing: .01em; font-variant-numeric: tabular-nums; vertical-align: 1px; white-space: nowrap; }
 
 /* Fotos */
 .photo { border-radius: 12px; }
@@ -1123,3 +1125,23 @@ details.el-group .el-sub { font-weight: 400; }
 .unit-card > .row, .unit-card > .form-grid { padding: 0 14px; }
 .unit-card > .form-grid { padding-bottom: 14px; }
 .unit-card > .row:last-child { padding-bottom: 14px; }
+/* v2.23: ayuda cuando Google no deja usar la cuenta del trabajo (ventana «Conectar tu Gmail» / «Enviar desde tu Gmail») */
+.acc-help { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: var(--surface, #fafafa); }
+.acc-help summary { cursor: pointer; font-weight: 600; font-size: .9rem; }
+.acc-help p { margin: 8px 0 0; color: var(--ink-3, #3f3f46); }
+.acc-help ol { margin: 8px 0 2px; padding-left: 20px; }
+.acc-help li + li { margin-top: 4px; }
+.acc-help > button { margin: 10px 0 4px; }
+/* v2.24: negrita y subrayado en los textos libres (richtext.js). La barra siempre está: si se ocultara al perder el foco,
+   en el móvil el toque en «B» podría llegar cuando ya no está. */
+.rt { min-width: 0; }
+.rt-bar { display: flex; justify-content: flex-end; gap: 6px; margin: -2px 0 4px; opacity: .6; transition: opacity .15s; }
+.rt:focus-within .rt-bar, .rt-bar:hover { opacity: 1; }
+.rt-btn { width: 34px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink-2, #27272a);
+  font: inherit; font-size: 15px; line-height: 1; cursor: pointer; touch-action: manipulation; }
+.rt-btn:active { background: var(--light); }
+.rt-b { font-weight: 800; }
+.rt-u { text-decoration: underline; text-underline-offset: 2px; }
+.rt-prev { margin-top: 6px; padding: 6px 10px; border-left: 3px solid var(--blue2); background: #f6f8fb; border-radius: 6px; font-size: .92rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rt-prev-label { color: var(--muted); font-size: .8rem; }
+.orig strong, .rt-prev strong { font-weight: 700; }
