@@ -218,6 +218,16 @@ export const DICT = [
 
   // ---------- Fotos ----------
   ['Descargando fotos…', 'Downloading photos…', 'A descarregar fotos…'],
+  ['Cargando la foto en calidad completa…', 'Loading the full-quality photo…', 'A carregar a foto em qualidade total…'],
+  ['Va lento por la cobertura; puedes esperar o cerrar y volver luego', 'Slow because of the signal; you can wait or close and come back later', 'Está lento por causa da rede; pode esperar ou fechar e voltar depois'],
+  ['Reintentar', 'Retry', 'Tentar de novo'],
+  ['No se pudo cargar la foto.', 'The photo could not be loaded.', 'Não foi possível carregar a foto.'],
+  ['Sin conexión: la foto se cargará al volver la cobertura.', 'No connection: the photo will load when the signal is back.', 'Sem ligação: a foto será carregada quando a rede voltar.'],
+  ['No se pudo descargar la foto', 'The photo could not be downloaded', 'Não foi possível descarregar a foto'],
+  ['No se puede conectar con el servidor de fotos', 'Cannot connect to the photo server', 'Não é possível ligar ao servidor de fotos'],
+  ['El servidor de fotos tarda demasiado', 'The photo server is taking too long', 'O servidor de fotos está a demorar demasiado'],
+  ['Respuesta no válida del servidor de fotos', 'Invalid response from the photo server', 'Resposta inválida do servidor de fotos'],
+  ['Error del servidor de fotos', 'Photo server error', 'Erro do servidor de fotos'],
   ['Algunas fotos se verán cuando haya conexión.', 'Some photos will show when there is a connection.', 'Algumas fotos serão mostradas quando houver ligação.'],
   ['Sin fotos todavía.', 'No photos yet.', 'Ainda sem fotos.'],
   ['{0} marca(s)', '{0} mark(s)', '{0} marca(s)'],

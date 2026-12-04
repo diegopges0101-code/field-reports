@@ -1,7 +1,8 @@
 import { icon } from './svg.js';
 // Fotos: hacer/elegir, pie de foto, ordenar, borrar y EDITAR (marcas movibles)
-import { h, toast, compressImage, confirmDelete } from './ui.js';
-import { listPhotos, addPhoto, updatePhoto, deletePhoto, ensurePhotoData } from './store.js';
+import { h, toast, compressImage, confirmDelete, modal } from './ui.js';
+import { listPhotos, addPhoto, updatePhoto, deletePhoto, ensurePhotoData, fetchFullPhoto } from './store.js';
+import { waitFull as startWait } from './photo-wait.js';
 import { PHOTO_EQUIPMENT, PHOTO_SERIAL, STAGES, elementPhotoRank, elementName } from './elements.js';
 import { tr } from './i18n.js';
 import { thumbFor } from './annot.js';
@@ -50,18 +51,18 @@ export function photosField(report, category, ro, dc = () => ({}), opts = {}) {
     photos.forEach((p, i) => {
       const img = h('img', { alt: '', loading: 'lazy', onclick: () => (!ro ? edit(p) : null) });
       thumbFor(p).then((src) => { img.src = src || ''; });
-      grid.appendChild(h('div', { class: 'photo' },
-        p.dataUrl ? img : h('div', { class: 'ph-empty' }, icon('cloud', { size: 26 })),
+      grid.appendChild(h('div', { class: 'photo', 'data-id': p.id },
+        p.dataUrl || p.thumbData ? img : h('div', { class: 'ph-empty' }, icon('cloud', { size: 26 })),
         // v2.18.1: las etiquetas juntas en una fila que salta de línea si no caben
         h('div', { class: 'ph-badges' },
-          !p.uploaded || p.pendingMeta ? h('span', { class: 'badge warn tiny' }, 'Por subir') : null,
+          !p.uploaded || p.pendingMeta ? h('span', { class: 'badge warn tiny ph-pending' }, 'Por subir') : null,
           p.annots?.length ? h('span', { class: 'badge tiny' }, `${p.annots.length} marca(s)`) : null,
           byElement ? h('span', { class: `badge tiny ph-cat${p.category === PHOTO_SERIAL ? ' sn' : ''}` }, CAT_ES[p.category] || p.category) : null),
         h('input', { placeholder: p.category === PHOTO_SERIAL ? 'Pie de foto (opcional)' : 'Pie de foto', value: p.caption || '', disabled: ro, onchange: async (e) => { p.caption = e.target.value; await updatePhoto(p, { caption: p.caption }); } }),
         linkSelect(p), stageSelect(p),
         ro ? null : h('div', { class: 'tools' },
           h('button', { type: 'button', class: 'btn small', title: 'Mover a la izquierda', 'aria-label': 'Mover a la izquierda', onclick: () => move(i, -1) }, '◀'),
-          h('button', { type: 'button', class: 'btn small', title: 'Editar / marcar', 'aria-label': 'Editar', disabled: !p.dataUrl, onclick: () => edit(p) }, icon('edit', { size: 17 })),
+          h('button', { type: 'button', class: 'btn small', title: 'Editar / marcar', 'aria-label': 'Editar', onclick: () => edit(p) }, icon('edit', { size: 17 })),
           aiEnabled() ? h('button', { type: 'button', class: 'btn small ai-ph-btn', title: 'Replanteo con IA', 'aria-label': 'Imagen con IA', disabled: !p.dataUrl, onclick: () => openAssistant({ report, mode: 'image', photo: p, onAddImage: onFiles }) }, '✦') : null,
           h('button', { type: 'button', class: 'btn small danger', title: 'Borrar', 'aria-label': 'Borrar', onclick: () => remove(p) }, icon('trash', { size: 17 })),
           h('button', { type: 'button', class: 'btn small', title: 'Mover a la derecha', 'aria-label': 'Mover a la derecha', onclick: () => move(i, 1) }, '▶'))));
@@ -125,7 +126,10 @@ export function photosField(report, category, ro, dc = () => ({}), opts = {}) {
     await deletePhoto(p); photos = photos.filter((x) => x.id !== p.id); draw();
   }
   async function edit(p) {
-    if (!p.dataUrl) return toast('La foto aún se está descargando');
+    if (!p.dataUrl) { // v2.24.1 F2: aviso mientras llega la imagen completa; al llegar, se abre el editor solo
+      if (!(await waitFull(p))) return;
+      draw();
+    }
     if (editorOpening) return; // dos toques seguidos no abren dos editores
     editorOpening = true;
     let openPhotoEditor;
@@ -143,6 +147,27 @@ export function photosField(report, category, ro, dc = () => ({}), opts = {}) {
     });
   }
 
+  /** Hoja «Cargando la foto en calidad completa…» (spec 5.5): la miniatura, el indicador y, si falla, «Reintentar».
+   *  true cuando la imagen llegó; false si se cerró antes. */
+  function waitFull(p) {
+    return new Promise((resolve) => {
+      let ok = false, w = null;
+      const pic = p.thumbData ? h('img', { class: 'ph-wait-pic', alt: '' }) : h('div', { class: 'ph-wait-pic ph-empty' }, icon('cloud', { size: 40 }));
+      if (p.thumbData) thumbFor(p).then((src) => { pic.src = src || p.thumbData; });
+      const msg = h('p', { class: 'ph-wait-msg' });
+      const bar = h('div', { class: 'ph-wait-bar', role: 'progressbar', 'aria-label': 'Cargando' }, h('span'));
+      const retry = h('button', { type: 'button', class: 'btn primary', hidden: true, onclick: () => w && w.retry() }, 'Reintentar');
+      const m = modal('Foto', h('div', { class: 'ph-wait' }, pic, msg, bar), [retry, h('button', { type: 'button', class: 'btn', onclick: () => m.close() }, 'Cerrar')],
+        { onClose: () => { if (w) w.cancel(); if (!ok) resolve(false); } });
+      w = startWait({ load: () => fetchFullPhoto(p), onState: (st) => {
+        if (st === 'loading') { msg.textContent = 'Cargando la foto en calidad completa…'; bar.hidden = false; retry.hidden = true; }
+        else if (st === 'slow') msg.textContent = 'Va lento por la cobertura; puedes esperar o cerrar y volver luego';
+        else if (st === 'failed') { msg.textContent = navigator.onLine ? 'No se pudo cargar la foto.' : 'Sin conexión: la foto se cargará al volver la cobertura.'; bar.hidden = true; retry.hidden = false; }
+        else if (st === 'ready') { ok = true; m.close(); resolve(true); }
+      } });
+    });
+  }
+
   let pickCat = category; // categoría del botón pulsado (equipo o nº de serie)
   const fileInput = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: (e) => { onFiles(e.target.files, pickCat); e.target.value = ''; } });
   const camInput = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: (e) => { onFiles(e.target.files, pickCat); e.target.value = ''; } });
@@ -153,6 +178,16 @@ export function photosField(report, category, ro, dc = () => ({}), opts = {}) {
   };
   window.addEventListener('photos-changed', onChanged);
   window.addEventListener('photos-refreshed', onChanged);
+  // v2.24.1 F2: una foto terminó de subirse: se quita su «Por subir» sin redibujar (no corta lo que se esté escribiendo)
+  const onSynced = (e) => {
+    if (!grid.isConnected) { window.removeEventListener('photo-synced', onSynced); return; }
+    const d = e.detail || {};
+    const p = d.reportId === report.id ? photos.find((x) => x.id === d.id) : null;
+    if (!p) return;
+    p.uploaded = d.uploaded; p.pendingMeta = d.pendingMeta;
+    if (p.uploaded && !p.pendingMeta) [...grid.querySelectorAll('.photo')].find((el) => el.dataset.id === p.id)?.querySelector('.ph-pending')?.remove();
+  };
+  window.addEventListener('photo-synced', onSynced);
   refresh();
   const buttons = opts.add
     ? opts.add.map((a, i) => h('button', { type: 'button', class: `btn${i === 0 ? ' primary' : ''}${opts.compact ? ' small' : ''}`, onclick: () => { pickCat = a.category; camInput.click(); } }, icon('camera', { size: opts.compact ? 16 : 20 }), a.label))

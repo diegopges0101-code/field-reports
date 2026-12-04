@@ -35,10 +35,11 @@ export function toast(msg, ms = 3500) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 
-/** Ventana modal. Devuelve { el, close }. */
-export function modal(title, body, actions = []) {
+/** Ventana modal. Devuelve { el, close }. onClose: al cerrarse por cualquier vía (X, fuera, close()). */
+export function modal(title, body, actions = [], { onClose } = {}) {
   const back = h('div', { class: 'modal-back' });
-  const close = () => back.remove();
+  let closed = false;
+  const close = () => { back.remove(); if (!closed) { closed = true; onClose?.(); } };
   const box = h('div', { class: 'modal' },
     h('div', { class: 'modal-head' }, h('strong', {}, title), h('button', { class: 'btn small ghost-dark', onclick: close, 'aria-label': 'Cerrar' }, icon('x', { size: 18 }))),
     h('div', { class: 'modal-body' }, body),
@@ -147,7 +148,7 @@ export async function blobToBase64(b) { return dataUrlToBase64(await blobToDataU
 
 /** Reduce una foto a máx. 2560 px en JPEG (la nitidez que necesitan las cotas y marcas; subidas en bloques pequeños). */
 export async function compressImage(file, maxSide = 2560, quality = 0.82) {
-  const url = URL.createObjectURL(file);
+  const url = typeof file === 'string' ? file : URL.createObjectURL(file);
   try {
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
     const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
@@ -157,5 +158,7 @@ export async function compressImage(file, maxSide = 2560, quality = 0.82) {
     const out = c.toDataURL('image/jpeg', quality);
     c.width = c.height = 0; // suelta ya los ~20 MB del lienzo (iOS tarda en liberarlos y se acumulan foto a foto)
     return out;
-  } finally { URL.revokeObjectURL(url); }
+  } finally { if (url !== file) URL.revokeObjectURL(url); }
 }
+/** v2.24.1 F2: miniatura (~400 px, JPEG 0,7; ~30–40 KB) de una foto, sin marcas: se ve al instante en los demás móviles. */
+export const makeThumb = (dataUrl) => compressImage(dataUrl, 400, 0.7);
