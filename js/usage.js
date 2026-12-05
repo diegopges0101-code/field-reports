@@ -26,7 +26,7 @@ const ROWS = [
   ['Supabase', 'storage', 'Miniaturas de las fotos', 'bytes', 'Fotos pequeñas para ver los informes rápido. Las fotos completas están en Drive.'],
   ['Supabase', 'calls', 'Peticiones este mes', 'count', 'Cada vez que la app guarda, abre o busca algo.'],
   ['Supabase', 'transfer', 'Datos enviados este mes (aprox.)', 'bytes', 'Lo que la app descarga del servidor.'],
-  ['Supabase', 'realtime', 'Trabajo en grupo en directo', 'count', 'Mensajes en directo entre los móviles de un mismo informe.'],
+  ['Supabase', 'realtime', 'Conexiones en directo (última hora, aprox.)', 'count', 'Personas con la app abierta en directo en la última hora. El plan gratuito admite 200 a la vez.'],
   ['Supabase', 'pause', 'Días sin copia automática', 'days', 'El plan gratuito se pausa tras 7 días sin uso; la copia cada 15 minutos lo evita.'],
   ['Google', 'drive', 'Espacio de Google Drive', 'bytes', 'Fotos, PDF y lo pasado a Drive.'],
   ['Google', 'mail', 'Correos enviados hoy', 'count', 'Límite diario de Gmail; se reinicia cada día.'],

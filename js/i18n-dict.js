@@ -1569,4 +1569,17 @@ export const DICT = [
   ['Hecho en parte: vuelve a pulsar «Pasar ahora a Drive» para seguir', 'Partly done: press «Move to Drive now» again to continue', 'Feito em parte: carregue outra vez em «Passar agora para o Drive» para continuar'],
   ['Hecho, pero algunos informes no se pudieron pasar (se reintentará)', 'Done, but some reports could not be moved (it will retry)', 'Feito, mas alguns relatórios não se puderam passar (vai tentar outra vez)'],
   ['Hecho: pasado a Drive', 'Done: moved to Drive', 'Feito: passado para o Drive'],
+  // v2.26: trabajo en grupo en directo
+  ['✎ {0} está escribiendo aquí', '✎ {0} is typing here', '✎ {0} está a escrever aqui'],
+  ['{0} ha cambiado «{1}» a la vez que tú', '{0} changed «{1}» at the same time as you', '{0} alterou «{1}» ao mesmo tempo que você'],
+  ['Habéis escrito en el mismo sitio a la vez. Elige qué se queda; lo elegido lo verán todos.', 'You both wrote in the same place at the same time. Choose what stays; everyone will see your choice.', 'Escreveram no mesmo sítio ao mesmo tempo. Escolha o que fica; todos verão a escolha.'],
+  ['Lo tuyo', 'Yours', 'O seu'],
+  ['Lo de {0}', '{0}’s', 'O de {0}'],
+  ['Dejar lo de {0}', 'Keep {0}’s', 'Manter o de {0}'],
+  ['Dejar lo mío', 'Keep mine', 'Manter o meu'],
+  ['{0} ha elegido qué se queda en «{1}»', '{0} chose what stays in «{1}»', '{0} escolheu o que fica em «{1}»'],
+  ['Otra persona', 'Someone else', 'Outra pessoa'],
+  ['(vacío)', '(empty)', '(vazio)'],
+  ['Conexiones en directo (última hora, aprox.)', 'Live connections (last hour, approx.)', 'Ligações em direto (última hora, aprox.)'],
+  ['Personas con la app abierta en directo en la última hora. El plan gratuito admite 200 a la vez.', 'People with the app open live in the last hour. The free plan allows 200 at a time.', 'Pessoas com a app aberta em direto na última hora. O plano gratuito admite 200 ao mesmo tempo.'],
 ];

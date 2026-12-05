@@ -8,9 +8,25 @@ import { runPool } from './pool.js';
 import { photoNet, makePost } from './photo-net.js';
 import { lang } from './i18n.js';
 import { mergeReport } from './merge.js';
+import { diffOps, applyOp } from './live-ops.js';
+import { prepareMerge, savedMerge } from './live-rules.js';
 
 export const state = { user: null, people: [], teams: [], catalog: [], config: {}, logo: '', syncing: false, lastError: '' };
 const emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
+
+// v2.26 (F4) trabajo en directo. La sesión del informe abierto rellena estos ganchos: antes de subir un informe manda
+// lo que tenga pendiente por el canal; hints/keep quitan los falsos choques del directo al fusionar.
+export const liveHooks = { beforeSave: async () => {}, hints: () => null, keep: () => [] };
+// Una sola escritura a la vez por informe (lo que llega por el canal, lo que escribo, lo que sube sync…).
+const locks = new Map();
+export function withLock(id, fn) {
+  const run = (locks.get(id) || Promise.resolve()).then(fn, fn);
+  const tail = run.catch(() => {});
+  locks.set(id, tail);
+  tail.then(() => { if (locks.get(id) === tail) locks.delete(id); });
+  return run;
+}
+const root = (x) => ({ data: x?.data ?? {}, english: x?.english ?? {} });
 /** v2.14: ¿el Code.gs guarda a qué equipo pertenece cada foto? (2.5.0 o posterior) */
 export const photoLinksOnServer = () => versionGte(state.serverVersion, PHOTO_LINKS_SERVER);
 // Lo que se sincroniza de una foto aparte de la imagen: si cambia mientras se sube, se vuelve a enviar
@@ -95,7 +111,12 @@ export async function loadReport(id, { cachedFirst = true } = {}) {
 /** Trae la versión del servidor y la fusiona con la local sin perder cambios. */
 export async function refreshReport(id) {
   const server = await api('getReport', { id });
+  return withLock(id, () => refreshLocal(id, server));
+}
+async function refreshLocal(id, server) {
   const local = await idb.get('reports', id);
+  // v2.26: algo escrito que aún no ha llegado al móvil cuenta como cambio sin subir (se junta, no se pisa)
+  if (local && !local.dirty && writing.get(id)) local.dirty = true;
   if (!local || (!local.dirty && Number(local.version) !== Number(server.version)) || !local.dirty && local.status !== server.status) {
     const r = { ...server, dirty: false, base: { data: server.data, english: server.english } };
     await idb.put('reports', r);
@@ -106,7 +127,7 @@ export async function refreshReport(id) {
     // v2.17: se guarda la versión del servidor para fusionarla con la mía
     local.conflict = { version: server.version, updated_by: server.updated_by, data: server.data, english: server.english, status: server.status };
     await idb.put('reports', local);
-    if ((await autoMerge(id)).done) return idb.get('reports', id);
+    if ((await mergeNow(id)).done) return idb.get('reports', id);
     emit('report-state', { id });
   }
   if (local.status !== server.status || local.number !== server.number) {
@@ -148,7 +169,13 @@ export async function prefetchReports(rows, max = 8) {
   return n;
 }
 
-export async function saveLocal(r) {
+// lo que la pantalla ya ha escrito y aún espera su turno para guardarse en el móvil (cuenta como «sin subir»)
+const writing = new Map();
+export function saveLocal(r) {
+  writing.set(r.id, (writing.get(r.id) || 0) + 1);
+  return withLock(r.id, () => saveLocalNow(r)).finally(() => { const n = writing.get(r.id) - 1; if (n > 0) writing.set(r.id, n); else writing.delete(r.id); });
+}
+async function saveLocalNow(r) {
   // los campos que gestiona el servidor se toman siempre de la copia local más reciente
   const cur = await idb.get('reports', r.id);
   if (cur) {
@@ -164,6 +191,9 @@ export async function saveLocal(r) {
   r.dirty = true;
   r.updated_local = Date.now();
   await idb.put('reports', { ...r });
+  // v2.26: lo que he cambiado, hoja a hoja, para mandarlo por el canal en directo
+  const ops = cur ? diffOps(root(cur), root(r)) : [];
+  if (ops.length) emit('report-local-ops', { id: r.id, ops });
   emit('report-state', { id: r.id });
   scheduleSync(900);
 }
@@ -173,12 +203,16 @@ export async function saveLocal(r) {
  * Sin «prefer», solo se aplica si no chocan (si chocan, quedan anotados en conflict.clashes para preguntar).
  * Con prefer = 'mine' | 'theirs' se resuelven los choques así. Devuelve { done, clashes }.
  */
-export async function autoMerge(id, prefer) {
+export function autoMerge(id, prefer) { return withLock(id, () => mergeNow(id, prefer)); }
+async function mergeNow(id, prefer) {
   const cur = await idb.get('reports', id);
   if (!cur?.conflict?.data) return { done: false, clashes: [] };
   if (!cur.base && !prefer) { cur.conflict.clashes = [['*']]; await idb.put('reports', cur); emit('report-state', { id }); return { done: false, clashes: [['*']] }; }
   const theirs = { data: cur.conflict.data, english: cur.conflict.english || {} };
-  const res = mergeReport(cur.base, { data: cur.data, english: cur.english || {} }, theirs, prefer || 'mine');
+  // v2.26: sin los falsos choques del directo (lo que me llegó de otros, ecos de lo mío, lo ya decidido)
+  const hints = liveHooks.hints(id);
+  const p = hints ? prepareMerge(root(cur), theirs, hints) : { mine: root(cur), theirs };
+  const res = mergeReport(cur.base, p.mine, p.theirs, prefer || 'mine');
   if (res.clashes.length && !prefer) {
     cur.conflict.clashes = res.clashes;
     await idb.put('reports', cur);
@@ -212,6 +246,63 @@ export async function resolveConflict(r, keepMine) {
   r.dirty = false;
   await idb.put('reports', r);
   return loadReport(r.id);
+}
+
+/**
+ * v2.26: cambios de otra persona que llegan por el canal. No marca «por subir».
+ * pick: los cambios, o una función que, con lo que hay ahora en el móvil ({ data, english }), dice cuáles aplicar
+ * (se decide dentro del turno del informe, después de lo que yo haya escrito). Devuelve el informe o null si nada.
+ */
+export function applyRemote(id, pick, onDone) {
+  return withLock(id, async () => {
+    const cur = await idb.get('reports', id);
+    if (!cur) return null;
+    const before = root(cur);
+    const ops = typeof pick === 'function' ? pick(before) : pick;
+    if (!ops || !ops.length) return null;
+    const next = ops.reduce(applyOp, before);
+    cur.data = next.data; cur.english = next.english;
+    await idb.put('reports', cur);
+    // la pantalla aplica lo mismo a lo suyo dentro de este turno: lo que se está escribiendo no se pierde
+    if (onDone) onDone(diffOps(before, next), cur);
+    return cur;
+  });
+}
+
+/** v2.26: tras elegir en un choque, el informe se vuelve a subir para que el servidor tenga lo elegido. */
+export function touchReport(id) {
+  return withLock(id, async () => {
+    const cur = await idb.get('reports', id);
+    if (!cur) return;
+    cur.dirty = true; cur.updated_local = Date.now();
+    await idb.put('reports', cur);
+    emit('report-state', { id });
+    scheduleSync(300);
+  });
+}
+
+/**
+ * v2.26: aviso «guardado» de otra persona { by, from, to, ops | big, status, seq }. Si mi versión es la anterior a su
+ * guardado, se calcula lo que hay en el servidor y se junta sin descargar; si no cuadra, se descarga y se junta como
+ * siempre. Devuelve 'ok' | 'clash' | 'refresh'.
+ */
+export async function applySaved(id, msg, onDone) {
+  const kind = await withLock(id, async () => {
+    const cur = await idb.get('reports', id);
+    if (!cur || cur.isNew || cur.conflict) return cur ? 'refresh' : 'none';
+    const out = savedMerge(cur, msg, { ...(liveHooks.hints(id) || {}), keep: liveHooks.keep(id, msg.by, msg.seq) });
+    if (out.kind === 'clash') { cur.conflict = out.conflict; await idb.put('reports', cur); return 'clash'; }
+    if (out.kind === 'ok') {
+      const before = root(cur);
+      Object.assign(cur, { data: out.data, english: out.english, base: out.base, version: out.version, status: out.status });
+      await idb.put('reports', cur);
+      if (onDone) onDone(diffOps(before, root(cur)), cur);
+    }
+    return out.kind;
+  });
+  if (kind === 'refresh' && navigator.onLine) await refreshReport(id).catch(() => {});
+  if (kind !== 'none') emit('report-state', { id });
+  return kind;
 }
 
 export async function localDrafts() {
@@ -395,21 +486,31 @@ export async function sync() {
     for (const r of (await idb.all('reports')).filter((x) => x.dirty && !x.conflict)) {
       const stamp = r.updated_local;
       try {
+        await liveHooks.beforeSave(r.id); // v2.26: lo escrito hasta ahora sale por el canal antes que el aviso «guardado»
         const res = await api('saveReport', { report: { id: r.id, type: r.type, data: r.data, english: r.english, version: r.version } });
-        const cur = await idb.get('reports', r.id);
-        Object.assign(cur, { version: res.version, number: res.number, status: res.status, isNew: false, base: { data: r.data, english: r.english } });
-        if (cur.updated_local === stamp) cur.dirty = false;
-        await idb.put('reports', cur);
+        await withLock(r.id, async () => {
+          const cur = await idb.get('reports', r.id);
+          Object.assign(cur, { version: res.version, number: res.number, status: res.status, isNew: false, base: { data: r.data, english: r.english } });
+          if (cur.updated_local === stamp) cur.dirty = false;
+          await idb.put('reports', cur);
+        });
+        // v2.26: los demás calculan lo que hay ahora en el servidor con su base y estos cambios, sin descargarlo
+        const ops = r.base ? diffOps(root(r.base), root(r)) : null;
+        const big = !ops || Number(res.version) !== Number(r.version) + 1 || JSON.stringify(ops).length > 48 * 1024;
+        emit('report-saved', { id: r.id, from: Number(r.version), to: Number(res.version), ...(big ? { big: true } : { ops }), status: res.status, isNew: !!r.isNew, statusChanged: res.status !== r.status });
         emit('report-state', { id: r.id });
       } catch (e) {
         if (e.code === 'conflict') {
           let s = null;
           try { s = await api('getReport', { id: r.id }); } catch { /* */ }
-          const cur = await idb.get('reports', r.id);
-          cur.conflict = s ? { version: s.version, updated_by: s.updated_by, data: s.data, english: s.english, status: s.status } : { version: null };
-          await idb.put('reports', cur);
+          const merged = await withLock(r.id, async () => {
+            const cur = await idb.get('reports', r.id);
+            cur.conflict = s ? { version: s.version, updated_by: s.updated_by, data: s.data, english: s.english, status: s.status } : { version: null };
+            await idb.put('reports', cur);
+            return s ? (await mergeNow(r.id)).done : false;
+          });
           // v2.17: si los cambios no chocan, se juntan solos y se vuelven a subir
-          if (!s || !(await autoMerge(r.id)).done) emit('report-state', { id: r.id });
+          if (!merged) emit('report-state', { id: r.id });
         } else { failed = true; state.lastError = e.message; if (e.code === 'offline') break; }
       }
     }

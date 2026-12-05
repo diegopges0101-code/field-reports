@@ -35,5 +35,8 @@ export async function api(action, params = {}, { timeout = 60000 } = {}) {
     if (body.code === 'must_change') window.dispatchEvent(new Event('must-change'));
     throw new ApiError(body.error || 'Error', body.code);
   }
+  // v2.26: cambios que deben ver al momento las listas (y el informe abierto) de los demás
+  if (SERVER_CHANGES.has(action)) window.dispatchEvent(new CustomEvent('server-change', { detail: { action, id: params.id || params.report?.id || body.data?.id || '' } }));
   return body.data;
 }
+const SERVER_CHANGES = new Set(['setStatus', 'updateAssignment', 'assignJob', 'deleteReport']);

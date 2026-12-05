@@ -7,6 +7,7 @@ import { TEMPLATES, initialData, JOB_TYPES, MODALITIES, jobLabel, OPT } from '..
 import { teamsOnServer, canAssign, assignable, awaitsMe, isTodo, personName, dotParts, uiDate as formatDate } from '../teams.js';
 
 import { can } from '../perms.js';
+import { live } from '../live-report.js';
 
 export const STATUS_LABEL = { assigned: 'Asignado', draft: 'Borrador', ready_for_review: 'Para revisar', supervisor_review: 'En el supervisor', changes_requested: 'Correcciones pedidas', approved: 'Aprobado', issued: 'Emitido', archived: 'Archivado' };
 export const TYPE_LABEL = { survey: 'Survey', installation: 'Installation Report' };
@@ -272,4 +273,10 @@ export async function listView(page) {
   }
 
   load();
+  // v2.26: la lista se pone al día sola cuando otra persona cambia un estado, asigna, crea o borra un informe
+  let lt;
+  live.openList(() => { clearTimeout(lt); lt = setTimeout(() => { if (listBox.isConnected) load(true); }, 1500); }).then((hnd) => {
+    if (!hnd) return;
+    window.addEventListener('hashchange', function off() { clearTimeout(lt); hnd.leave(); window.removeEventListener('hashchange', off); });
+  });
 }

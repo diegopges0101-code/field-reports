@@ -15,6 +15,9 @@ import { openAssistant, aiEnabled } from '../ai.js';
 import { lang, needsTranslation } from '../i18n.js';
 import { STATUS_LABEL, TYPE_LABEL } from './list.js';
 import { filesBox, filesPayload, filesList, notifyBox, notifyAssignees, fileBlob, assignFilesOn } from '../assignment.js';
+import { live, openLiveReport } from '../live-report.js';
+import { drawPeople, drawMarks, clashDialog, fieldOf, outerField } from '../live-ui.js';
+import { applyOp } from '../live-ops.js';
 
 /** v2.17: las mismas reglas que el servidor (equipos y jefe incluidos). */
 export const canEdit = (r) => canEditReport(r);
@@ -55,6 +58,56 @@ export async function editorView(page, id, stepIdx) {
     e.preventDefault(); stepsNav.scrollLeft += e.deltaY;
   }, { passive: false });
   const body = h('section', { class: 'card' });
+  // v2.26: trabajo en grupo en directo (caras de quién está, dónde escribe cada uno, cambios de los demás)
+  const peopleEl = h('div', { class: 'live-people', hidden: true });
+  let ctl = null, lastPeers = [], focusKey = null, needsRedraw = false, pointerDown = false, gone = false;
+  // en directo en cuanto se puede: al abrir o, si aún no, cuando se sube por primera vez o vuelve la conexión
+  const startLive = () => { if (!ctl && !gone && !r.isNew && live.available()) ctl = openLiveReport(r.id, liveUi); };
+  const focusNow = () => { const a = document.activeElement; return a && body.contains(a) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName) ? fieldOf(body, a) : null; };
+  const idle = () => !typing() && !pointerDown;
+  const onFocus = () => setTimeout(() => {
+    const k = focusNow();
+    if (k !== focusKey) { const prev = focusKey; focusKey = k; if (ctl) ctl.focusChanged(prev, k); }
+    if (needsRedraw && idle()) redrawKeep();
+  }, 0);
+  body.addEventListener('focusin', onFocus);
+  body.addEventListener('focusout', onFocus);
+  body.addEventListener('pointerdown', () => { pointerDown = true; });
+  const onUp = () => { if (!pointerDown) return; pointerDown = false; if (needsRedraw) setTimeout(() => { if (needsRedraw && idle()) redrawKeep(); }, 0); };
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  // redibujar el paso sin cerrar las tarjetas que la persona tenía abiertas
+  function redrawKeep() {
+    needsRedraw = false;
+    const open = [...body.querySelectorAll('details')].map((d) => d.open);
+    drawStep();
+    const now = [...body.querySelectorAll('details')];
+    if (now.length === open.length) now.forEach((d, i) => { d.open = open[i]; });
+  }
+  // cambios de los demás ya en el móvil: lo que se ve se pone al día (el campo donde escribo no se toca)
+  function redrawFields(keys) {
+    drawTitles(); markSteps();
+    if (idle()) { redrawKeep(); return; }
+    const step = tpl.steps[stepIdx];
+    for (const k of keys) {
+      if (k === focusKey) continue;
+      const el = outerField(body, k);
+      const f = (step.fields || []).find((x) => x.key === k);
+      if (!el || !f || step.id === 'english' || step.id === 'outputs') continue;
+      const fresh = renderField(f, ctx);
+      if (fresh) el.replaceWith(fresh); else el.remove();
+    }
+    needsRedraw = true; // lo que depende de esos campos (opciones que aparecen…), al dejar de escribir
+    drawMarks(body, lastPeers);
+  }
+  const liveUi = {
+    getFocusKey: () => focusKey,
+    patch: (ops) => { const next = ops.reduce(applyOp, { data: r.data, english: r.english || {} }); r.data = next.data; r.english = next.english; },
+    applied: (keys) => { if (keys.length) redrawFields(keys); },
+    peers: (list) => { lastPeers = list; drawPeople(peopleEl, list); drawMarks(body, list); },
+    clash: ({ path, name, mine, theirs }) => clashDialog({ label: clashLabels(r, [path])[0] || path[1], name, mine, theirs }),
+    notice: ({ name, path }) => toast(`${name || 'Otra persona'} ha elegido qué se queda en «${clashLabels(r, [path])[0] || path[1]}»`, 6000),
+  };
 
   async function refreshSaveState() {
     const cur = (await idb.get('reports', r.id)) || r;
@@ -66,6 +119,7 @@ export async function editorView(page, id, stepIdx) {
     else if (!navigator.onLine) set('save-bad', 'Sin red · en el móvil', 'Sin conexión: guardado en este dispositivo, se subirá solo');
     else set('save-warn', state.syncing ? 'Guardando…' : 'Por subir', 'Cambios pendientes de subir');
     drawBanner();
+    startLive();
   }
   function drawBanner() {
     banner.innerHTML = '';
@@ -183,6 +237,9 @@ export async function editorView(page, id, stepIdx) {
     window.removeEventListener('online', onSync); window.removeEventListener('offline', onSync);
     window.removeEventListener('report-refreshed', onRefreshed); window.removeEventListener('photos-refreshed', onPhotos);
     window.removeEventListener('report-merged', onMerged);
+    window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
+    gone = true;
+    if (ctl) { ctl.close(); ctl = null; }
     window.removeEventListener('hashchange', off);
   });
 
@@ -232,6 +289,7 @@ export async function editorView(page, id, stepIdx) {
     else if (step.id === 'outputs') body.appendChild(outputsStep(r, { onChanged: async () => { r = await loadReport(r.id); refreshSaveState(); } }));
     else body.appendChild(h('div', { class: 'form-grid' }, step.fields.map((f) => renderField(f, ctx))));
     window.scrollTo(0, y);
+    drawMarks(body, lastPeers);
   }
 
   const count = h('span', { class: 'count' });
@@ -242,11 +300,13 @@ export async function editorView(page, id, stepIdx) {
       h('a', { href: '#/', class: 'btn icon back', 'aria-label': 'Volver a informes' }, icon('back', { size: 20 })),
       h('div', { class: 'titles' }, headTitle, headSub),
       !readOnly && aiEnabled() ? h('button', { class: 'btn icon ai-head', title: 'Asistente IA (ChatGPT / Gemini)', 'aria-label': 'Asistente IA', onclick: () => openAssistant({ ctx, mode: 'conclusion' }) }, '✦') : null,
-      saveEl),
+      peopleEl, saveEl),
     banner, stepsNav, body,
     h('div', { class: 'bottom-bar' }, prevBtn, count, nextBtn));
   drawStep();
   refreshSaveState();
+  // v2.26: en directo con los demás (informe ya en el servidor, con conexión y servidor 2.14.0 o posterior)
+  startLive();
   // Descarga las fotos en segundo plano para que el paso "Fotos" y el PDF salgan al instante
   if (navigator.onLine && !r.isNew) setTimeout(() => listPhotos(r.id, { cachedFirst: true }).then((ph) => ensurePhotoData(ph)).catch(() => {}), 800);
 }
@@ -270,7 +330,7 @@ function englishStep(r, readOnly) {
     items.forEach((it) => {
       const s = trState(r.english, it);
       const cur = r.english[it.path];
-      box.appendChild(h('div', { class: 'card tr' },
+      box.appendChild(h('div', { class: 'card tr', 'data-key': 'english:' + it.path },
         h('div', { class: 'row between' }, h('strong', {}, it.label), h('span', { class: `badge ${TR_LABEL[s][1]}` }, TR_LABEL[s][0])),
         h('div', { class: 'orig' }, marksNodes(it.text)),
         richText(h('textarea', { rows: 3, disabled: readOnly, placeholder: 'English text', oninput: (e) => { r.english = { ...r.english, [it.path]: { src: it.text, en: e.target.value, status: 'edited' } }; saveLocal(r); } },

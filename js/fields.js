@@ -31,7 +31,8 @@ export function renderField(f, ctx) {
   const set = (val, re = false) => ctx.set(f.key, val, re);
   const label = h('label', { class: 'label' }, f.labelFor ? f.labelFor(ctx.data) : f.label, (f.required || f.requiredIf?.(ctx.data)) ? h('span', { class: 'req' }, ' *') : null, f.unit ? h('span', { class: 'muted' }, ` (${f.unit})`) : null);
   const help = f.help ? h('div', { class: 'help' }, f.help) : null;
-  const wrap = (...c) => h('div', { class: `field ${f.half ? 'half' : 'full'}` }, label, ...c, help);
+  // v2.26: data-key = el campo (para el trabajo en directo: dónde escribe cada uno y qué volver a dibujar)
+  const wrap = (...c) => h('div', { class: `field ${f.half ? 'half' : 'full'}`, 'data-key': f.key }, label, ...c, help);
   // Contexto del aviso de eliminación: informe, sección (paso) y campo
   const dc = (extra = {}) => ({ report: ctx.reportLabel, section: ctx.section, field: f.label, ...extra });
 
@@ -62,9 +63,9 @@ export function renderField(f, ctx) {
     case 'customFields': // v2.25: campos añadidos a mano en «Equipment details» y «+ Añadir campo»
       return customFields(f, ctx, ro);
     case 'perAntenna': // v2.22: las mismas opciones, una tarjeta por antena
-      return h('div', { class: 'field full' }, label, perAntenna(f, ctx, ro), help);
+      return h('div', { class: 'field full', 'data-key': f.key }, label, perAntenna(f, ctx, ro), help);
     case 'signature': // v2.21
-      return h('div', { class: 'field full' }, label, signatureField(f, ctx, v, ro, set, { people: ctx.people || [], locale: locale() }), help);
+      return h('div', { class: 'field full', 'data-key': f.key }, label, signatureField(f, ctx, v, ro, set, { people: ctx.people || [], locale: locale() }), help);
     case 'worklog':
       return wrap(workLog(ctx, v || [], ro, (val, re) => set(val, re), dc));
     case 'catalogSelect': {
@@ -815,7 +816,7 @@ function customFields(f, ctx, ro) {
   hidden.map((sf) => h('option', { value: sf.key }, sf.labelFor ? sf.labelFor(ctx.data) : sf.label)),
   h('option', { value: '__custom' }, 'Otro campo (escribe el nombre)'));
   if (ro && !rows.length) return null;
-  return h('div', { class: 'field full' }, rows.length ? h('label', { class: 'label' }, f.label) : null, h('div', { class: 'stack' }, rows.map(rowEl)), add);
+  return h('div', { class: 'field full', 'data-key': f.key }, rows.length ? h('label', { class: 'label' }, f.label) : null, h('div', { class: 'stack' }, rows.map(rowEl)), add);
 }
 
 /** Lista de material con cantidades: lo que se deja en el sitio (mode 'left') o lo que hay que aprovisionar ('supply'). */
