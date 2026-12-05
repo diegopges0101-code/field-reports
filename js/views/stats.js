@@ -10,6 +10,7 @@ import { versionGte } from '../elements.js';
 import { JOB_TYPES, MODALITIES, OPT } from '../templates.js';
 import { locale } from '../i18n.js';
 import { personName, uiDate } from '../teams.js';
+import { historyOf } from '../person-filter.js';
 import { STATUS_LABEL } from './list.js';
 
 export const STATS_SERVER = '2.7.0';
@@ -34,6 +35,7 @@ const RESULT_LABEL = Object.fromEntries([...OPT.finalStatus, ...OPT.feasibility]
 const f = { period: 'month', from: '', to: '', job_type: '', team_id: '' };
 
 export async function statsView(page) {
+  let personF = '', lastS = null; // v2.27: tocar a alguien en «Por persona» deja solo sus trabajos del periodo
   const box = h('div', { class: 'stack stats' });
   page.append(h('div', { class: 'ad-head' }, h('div', { class: 'grow' }, h('h2', {}, 'Estadísticas'), h('p', { class: 'muted', id: 'st-scope' }, ''))), box);
   if (!versionGte(state.serverVersion, STATS_SERVER)) {
@@ -82,6 +84,7 @@ export async function statsView(page) {
   }
 
   function draw(s, stale) {
+    lastS = s; if (personF && !(s.byPerson || []).some((p) => p.id === personF)) personF = '';
     const scopeEl = document.getElementById('st-scope');
     const teamNames = (s.teams || []).map((t) => t.name).join(', ');
     if (scopeEl) scopeEl.textContent = s.scope === 'me' ? 'Tus trabajos' : s.scope === 'team' ? `Tu equipo de trabajo: ${teamNames}` : 'Toda la empresa';
@@ -101,9 +104,9 @@ export async function statsView(page) {
       trendCard(s),
       s.byTeam.length > 1 || (s.scope === 'all' && s.byTeam.length) ? peopleCard('Por equipo de trabajo',
         s.byTeam.map((t) => ({ name: t.id ? t.name : 'Sin equipo de trabajo', nt: !!t.id, finished: t.finished, approved: t.approved, hours: t.hours }))) : null,
-      s.byPerson.length ? peopleCard('Por persona', s.byPerson.map((p) => ({ name: p.name, nt: true,
+      s.byPerson.length ? peopleCard('Por persona', s.byPerson.map((p) => ({ id: p.id, name: p.name, nt: true,
         sub: (s.teams || []).find((t) => t.id === p.team_id)?.name || (state.teams || []).find((t) => t.id === p.team_id)?.name || '',
-        finished: p.finished, approved: p.approved, hours: p.hours }))) : null,
+        finished: p.finished, approved: p.approved, hours: p.hours })), (id) => { personF = personF === id ? '' : id; draw(lastS); }) : null,
       historyCard(s),
       h('div', { class: 'row wrap' }, h('button', { class: 'btn small', onclick: () => exportCsv(s) }, icon('download', { size: 16 }), 'Descargar CSV')),
       h('p', { class: 'muted tiny' }, 'Un trabajo cuenta para cada técnico y para el equipo de cada uno; en el total, una sola vez. Los equipos son los de ahora.'),
@@ -148,9 +151,10 @@ export async function statsView(page) {
   }
 
   // v2.18.1: personas y equipos como filas (nombre arriba, cifras debajo): caben en el móvil sin partir nombres
-  function peopleCard(title, rows) {
+  function peopleCard(title, rows, onPick) {
     const num = (n, one, many) => h('span', { class: 'pnum' }, h('b', {}, String(n)), ' ', n === 1 ? one : many);
-    return h('div', { class: 'card' }, h('h4', {}, title), h('div', { class: 'prows' }, rows.map((r) => h('div', { class: 'prow' },
+    return h('div', { class: 'card' }, h('h4', {}, title), onPick ? h('p', { class: 'muted tiny' }, 'Toca a una persona para ver solo sus trabajos.') : null,
+      h('div', { class: 'prows' }, rows.map((r) => h('div', { class: `prow${onPick ? ' pick' : ''}${onPick && r.id === personF ? ' on' : ''}`, onclick: onPick ? () => onPick(r.id) : null },
       h('div', { class: 'prow-name' }, h('strong', { 'data-nt': r.nt ? '' : null }, r.name), r.sub ? h('span', { class: 'muted small', 'data-nt': '' }, r.sub) : null),
       h('div', { class: 'prow-nums' },
         num(r.finished, 'terminado', 'terminados'), num(r.approved, 'aprobado', 'aprobados'),
@@ -158,10 +162,15 @@ export async function statsView(page) {
   }
 
   function historyCard(s) {
-    if (!s.history.length) return h('div', { class: 'card' }, h('h4', {}, s.scope === 'me' ? 'Tus trabajos del periodo' : 'Trabajos del periodo'), h('p', { class: 'muted' }, 'Ningún trabajo terminado ni aprobado en este periodo.'));
-    return h('div', { class: 'card' }, h('h4', {}, s.scope === 'me' ? 'Tus trabajos del periodo' : 'Trabajos del periodo'),
-      s.history_total > s.history.length ? h('p', { class: 'muted small' }, `Se muestran ${s.history.length} de ${s.history_total}.`) : null,
-      h('div', { class: 'list' }, s.history.map((r) => h('a', { class: 'list-row hist-row', href: `#/r/${r.id}` },
+    const who = personF ? (s.byPerson || []).find((p) => p.id === personF)?.name || '' : '';
+    const title = s.scope === 'me' ? 'Tus trabajos del periodo' : 'Trabajos del periodo';
+    const head = h('div', { class: 'row between' }, h('h4', {}, title, who ? [' · ', h('span', { 'data-nt': '' }, who)] : null),
+      who ? h('button', { class: 'btn small', onclick: () => { personF = ''; draw(lastS); } }, 'Ver todos') : null);
+    const rows = historyOf(s.history, personF);
+    if (!rows.length) return h('div', { class: 'card' }, head, h('p', { class: 'muted' }, 'Ningún trabajo terminado ni aprobado en este periodo.'));
+    return h('div', { class: 'card' }, head,
+      !who && s.history_total > s.history.length ? h('p', { class: 'muted small' }, `Se muestran ${s.history.length} de ${s.history_total}.`) : null,
+      h('div', { class: 'list' }, rows.map((r) => h('a', { class: 'list-row hist-row', href: `#/r/${r.id}` },
         h('div', { class: 'grow' },
           h('div', { class: 'row between hist-top' }, h('strong', { 'data-nt': r.site ? '' : null }, r.site || '(sin sitio)'), h('span', { class: `badge st-${r.status}` }, STATUS_LABEL[r.status] || r.status)),
           h('div', { class: 'muted small' }, [typeName(r.job_type || (r.type === 'survey' ? 'survey' : 'installation'), r.modality), r.number, r.client].filter(Boolean).join(' · ')),

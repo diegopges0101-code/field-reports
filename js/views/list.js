@@ -8,6 +8,8 @@ import { teamsOnServer, canAssign, assignable, awaitsMe, isTodo, personName, dot
 
 import { can } from '../perms.js';
 import { live } from '../live-report.js';
+import { personOptions } from '../person-filter.js';
+import { versionGte } from '../elements.js';
 
 export const STATUS_LABEL = { assigned: 'Asignado', draft: 'Borrador', ready_for_review: 'Para revisar', supervisor_review: 'En el supervisor', changes_requested: 'Correcciones pedidas', approved: 'Aprobado', issued: 'Emitido', archived: 'Archivado' };
 export const TYPE_LABEL = { survey: 'Survey', installation: 'Installation Report' };
@@ -24,7 +26,7 @@ const NOT_COPIED = ['site_code', 'site_name', 'contract', 'gps', 'address', 'pos
   'contacts', 'incidents', 'mt_cause_status', 'mt_cause', 'mt_replaced', 'mt_fw_from', 'mt_fw_to', 'cm_sats', 'cm_provider', 'cm_tx',
   'ns_case', 'ns_email', 'ns_sent', 'tasks', 'assignment', 'dm_scope', 'dm_scope_other', 'dm_service_end', 'dm_received_by', 'dm_site_checks', 'vs_location', 'vs_bde_location', 'vs_ip', 'vs_mask', 'vs_gateway', 'vs_blockage'];
 
-const filters = { q: '', type: '', status: '', mine: false, view: '' };
+const filters = { q: '', type: '', status: '', mine: false, view: '', person: '' }; // v2.27: person (2.15.0)
 
 /** Parámetros de la lista inicial (los mismos que pide el login, para aprovechar su respuesta). */
 export function defaultList(user) {
@@ -139,6 +141,12 @@ export async function listView(page) {
 
   const q = h('input', { type: 'search', placeholder: 'Buscar Case, nº, cliente, sitio, nº de serie…', value: filters.q, oninput: (e) => { filters.q = e.target.value; debounce(); } });
   const sel = (key, opts) => h('select', { onchange: (e) => { filters[key] = e.target.value; load(); } }, opts.map(([v, l]) => h('option', { value: v, selected: filters[key] === v }, l)));
+  // v2.27: los trabajos de una persona (admin y supervisor: cualquiera; jefe: su gente). Excluye «Solo los míos».
+  const persons = versionGte(state.serverVersion, '2.15.0') ? personOptions(state.user, state.people, state.teams) : [];
+  if (!persons.some((p) => p.id === filters.person)) filters.person = '';
+  const mineBox = manager ? h('input', { type: 'checkbox', checked: filters.mine, onchange: (e) => { filters.mine = e.target.checked; if (filters.mine && personSel) { filters.person = ''; personSel.value = ''; } load(); } }) : null;
+  const personSel = persons.length ? h('select', { class: 'person-filter', 'aria-label': 'Persona', onchange: (e) => { filters.person = e.target.value; if (filters.person && mineBox) { filters.mine = false; mineBox.checked = false; } load(); } },
+    h('option', { value: '' }, 'Todas las personas'), persons.map((p) => h('option', { value: p.id, selected: filters.person === p.id, 'data-nt': '' }, p.name))) : null;
 
   // append() escribe «null» si recibe null (técnicos: sin «Asignar trabajo»): se filtra
   page.append(...[
@@ -150,7 +158,8 @@ export async function listView(page) {
     h('div', { class: 'filters' }, q,
       sel('type', [['', 'Todos los tipos'], ['survey', 'Survey'], ['installation', 'Installation']]),
       sel('status', [['', 'Activos'], ...Object.entries(STATUS_LABEL)]),
-      manager ? h('label', { class: 'checkbox' }, h('input', { type: 'checkbox', checked: filters.mine, onchange: (e) => { filters.mine = e.target.checked; load(); } }), 'Solo los míos') : null),
+      personSel,
+      manager ? h('label', { class: 'checkbox' }, mineBox, 'Solo los míos') : null),
     bar, listBox].filter(Boolean));
 
   let t;
@@ -158,7 +167,7 @@ export async function listView(page) {
 
   let seq = 0;
   // la vista «Todos» conserva los parámetros de siempre (así sirve la lista que llega con el login)
-  const listParams = () => { const p = { ...filters, mine: manager ? filters.mine : true, limit: 80 }; if (!p.view) delete p.view; return p; };
+  const listParams = () => { const p = { ...filters, mine: manager ? filters.mine : true, limit: 80 }; if (!p.view) delete p.view; if (!p.person) delete p.person; return p; };
   async function load(force) {
     const my = ++seq;
     const params = listParams();
@@ -199,7 +208,7 @@ export async function listView(page) {
     }
     const rows = [...rows0];
     // borradores nuevos aún no subidos
-    if (!filters.view) local.filter((r) => r.isNew && !rows.some((x) => x.id === r.id)).forEach((r) =>
+    if (!filters.view && !filters.person) local.filter((r) => r.isNew && !rows.some((x) => x.id === r.id)).forEach((r) =>
       rows.unshift({ id: r.id, number: '', type: r.type, status: 'draft', client: r.data.client, ns_case: r.data.ns_case, site_code: r.data.site_code, site_name: r.data.site_name, report_date: r.data.date, isNew: true }));
     // v2.16: borrar desde la lista (mismas reglas que el servidor: borradores propios, o cualquiera si eres administrador)
     const canDelete = (r) => (r.status === 'draft' && (r.isNew || can('reports.deleteAny') || r.created_by === state.user?.id))

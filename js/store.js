@@ -42,7 +42,8 @@ const b64 = (dataUrl) => String(dataUrl || '').split(',')[1] || '';
 const applyBoot = (b) => {
   if (b.logo == null) { b.logo = state.logo || ''; if (!b.logo) b.logoKey = ''; }
   Object.assign(state, { user: b.user, people: b.people, teams: b.teams || [], catalog: b.catalog, config: b.config, logo: b.logo, logoKey: b.logoKey || '', serverVersion: b.version || '',
-    can: Array.isArray(b.can) ? b.can : null, grantable: Array.isArray(b.grantable) ? b.grantable : null }); // v2.19: permisos que manda el servidor
+    can: Array.isArray(b.can) ? b.can : null, grantable: Array.isArray(b.grantable) ? b.grantable : null, // v2.19: permisos que manda el servidor
+    chatUnread: Number(b.chatUnread) || 0 }); // v2.27: mensajes del chat sin leer (servidor 2.15.0)
 };
 /** Clave del logo que ya tiene este dispositivo (para no volver a descargarlo). */
 export async function logoKey() {

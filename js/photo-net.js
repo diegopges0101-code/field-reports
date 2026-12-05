@@ -26,7 +26,7 @@ export function makePost(ApiError = NetError, { timeout = 120000 } = {}) {
  * api(action, params): la de la app (con el token). post(url, body): makePost() salvo en las pruebas.
  * @returns {{ upload(p): Promise<{fileId, receipt}|null>, replace(p): Promise<{fileId, receipt}|null>, download(photos, opts?): Promise<Record<string,string>> }}
  */
-export function photoNet({ api, post, ApiError = NetError }) {
+export function photoNet({ api, post, ApiError = NetError, action = 'photoTicket' }) { // v2.27: action 'chatPhotoTicket' para el chat
   async function bridge(url, body) {
     let r;
     try { r = await post(url, body); }
@@ -36,7 +36,7 @@ export function photoNet({ api, post, ApiError = NetError }) {
   }
   async function send(op, p, req) {
     let t;
-    try { t = await api('photoTicket', req); } catch (e) { if (oldServer(e)) return null; throw e; }
+    try { t = await api(action, req); } catch (e) { if (oldServer(e)) return null; throw e; }
     const d = await bridge(t.url, { op, ticket: t.ticket, base64: p.dataUrl.split(',')[1] });
     return { fileId: d.id, receipt: d.receipt };
   }
@@ -49,7 +49,7 @@ export function photoNet({ api, post, ApiError = NetError }) {
     for (; i < ids.length; i += 30) {
       const chunk = ids.slice(i, i + 30);
       let t;
-      try { t = await api('photoTicket', { op: 'get', ids: chunk }); } catch (e) { if (oldServer(e)) break; throw e; }
+      try { t = await api(action, { op: 'get', ids: chunk }); } catch (e) { if (oldServer(e)) break; throw e; }
       if (!t.ticket) continue;
       const byFile = {};
       for (const [pid, x] of Object.entries(t.files || {})) (byFile[x.f] ||= []).push({ pid, m: x.m || 'image/jpeg' });
@@ -61,15 +61,15 @@ export function photoNet({ api, post, ApiError = NetError }) {
       });
       if (errs.length) throw errs[0];
     }
-    // servidor antiguo: getPhotos de 3 en 3 con lo que falte
-    for (let j = i; j < ids.length; j += 3) {
+    // servidor antiguo: getPhotos de 3 en 3 con lo que falte (solo fotos de informes)
+    if (action === 'photoTicket') for (let j = i; j < ids.length; j += 3) {
       const res = await api('getPhotos', { ids: ids.slice(j, j + 3) });
       for (const [id, url] of Object.entries(res || {})) if (url) got(id, url);
     }
     return out;
   }
   return {
-    upload: (p) => send('photoPutT', p, { op: 'put', reportId: p.reportId, id: p.id }),
+    upload: (p, req) => send('photoPutT', p, req || { op: 'put', reportId: p.reportId, id: p.id }),
     replace: (p) => send('photoReplaceT', p, { op: 'replace', id: p.id }),
     download,
   };

@@ -2,9 +2,9 @@
 // «Ana está escribiendo aquí» en su campo y el diálogo del choque (las dos versiones y un botón para elegir).
 import { h, modal } from './ui.js';
 
-const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
+export const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
 const COLORS = ['#2563eb', '#16a34a', '#d97706', '#9333ea', '#db2777', '#0891b2', '#65a30d', '#dc2626'];
-const colorOf = (u) => COLORS[[...String(u || '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
+export const colorOf = (u) => COLORS[[...String(u || '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
 
 /** El campo de primer nivel (dentro de root) con esa clave: el contenedor con data-key que no está dentro de otro. */
 export function outerField(root, key) {

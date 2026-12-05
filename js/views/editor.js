@@ -1,6 +1,7 @@
 import { richText } from '../richtext.js';
 import { marksNodes } from '../marks.js';
 import { icon } from '../svg.js';
+import { versionGte } from '../elements.js';
 import { h, toast, modal, fmtDateTime } from '../ui.js';
 import { api } from '../api.js';
 import { idb } from '../db.js';
@@ -300,6 +301,8 @@ export async function editorView(page, id, stepIdx) {
       h('a', { href: '#/', class: 'btn icon back', 'aria-label': 'Volver a informes' }, icon('back', { size: 20 })),
       h('div', { class: 'titles' }, headTitle, headSub),
       !readOnly && aiEnabled() ? h('button', { class: 'btn icon ai-head', title: 'Asistente IA (ChatGPT / Gemini)', 'aria-label': 'Asistente IA', onclick: () => openAssistant({ ctx, mode: 'conclusion' }) }, '✦') : null,
+      // v2.27: hablar de este trabajo en el chat (con el trabajo ya adjunto)
+      !r.isNew && versionGte(state.serverVersion, '2.15.0') ? h('a', { class: 'btn icon chat-head', href: `#/chat-new?report=${encodeURIComponent(r.id)}`, title: 'Mensaje sobre este trabajo', 'aria-label': 'Mensaje sobre este trabajo' }, icon('chat', { size: 20 })) : null,
       peopleEl, saveEl),
     banner, stepsNav, body,
     h('div', { class: 'bottom-bar' }, prevBtn, count, nextBtn));

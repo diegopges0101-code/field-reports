@@ -10,6 +10,9 @@ import { initI18n, loadDict, lang, setLang, LANGS } from './i18n.js';
 import { listView, defaultList } from './views/list.js';
 import { ROLE_LABEL, teamsOnServer } from './teams.js';
 import { can, canRoute } from './perms.js';
+import { versionGte } from './elements.js';
+
+const chatOn = () => versionGte(state.serverVersion, '2.15.0'); // v2.27: chat interno
 
 const root = () => $('#app');
 
@@ -20,6 +23,7 @@ const VIEWS = {
   admin: () => import('./views/admin.js'),
   teams: () => import('./views/teams.js'),
   stats: () => import('./views/stats.js'),
+  chat: () => import('./views/chat.js'), // v2.27
 };
 const idle = (fn, ms = 1500) => setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 5000 }) : fn()), ms);
 
@@ -28,10 +32,12 @@ const idle = (fn, ms = 1500) => setTimeout(() => (window.requestIdleCallback ? r
 // ---------------------------------------------------------------------
 function navLinks() {
   const cur = location.hash.split('?')[0] || '#/';
-  const link = (href, label) => h('a', { href, class: cur === href || (href === '#/' && (cur === '' || cur === '#/' || cur.startsWith('#/r/'))) ? 'active' : '' }, label);
+  const link = (href, label) => h('a', { href, class: cur === href || (href === '#/' && (cur === '' || cur === '#/' || cur.startsWith('#/r/'))) || (href === '#/chat' && cur.startsWith('#/chat')) ? 'active' : '' }, label);
   // v2.18: «Equipos de trabajo» (organigrama) para todos
   // v2.19: cada enlace de administración según los permisos que manda el servidor (js/perms.js)
-  return [link('#/', 'Informes'), link('#/stats', 'Estadísticas'), teamsOnServer() ? link('#/teams', 'Equipos de trabajo') : null,
+  // v2.27: «Chat» con un punto si hay mensajes sin leer (se sabe al abrir la app)
+  return [link('#/', 'Informes'), chatOn() ? link('#/chat', ['Chat', h('span', { class: 'chat-dot', hidden: !state.chatUnread, 'aria-label': 'Mensajes sin leer' })]) : null,
+    link('#/stats', 'Estadísticas'), teamsOnServer() ? link('#/teams', 'Equipos de trabajo') : null,
     can('users.edit') ? link('#/admin/users', 'Usuarios') : null, can('catalog.manage') ? link('#/admin/catalog', 'Catálogo') : null,
     can('company.manage') ? link('#/admin/company', 'Empresa') : null];
 }
@@ -174,6 +180,10 @@ async function route() {
     if (!canRoute(hash)) page.appendChild(h('div', { class: 'warn' }, 'No tienes permiso para ver esta pantalla.'));
     else if ((m = hash.match(/^#\/r\/([^?]+)(?:\?step=(\d+))?/))) { loading(page); await (await VIEWS.editor()).editorView(page, decodeURIComponent(m[1]), Number(m[2] || 0)); }
     else if (hash === '#/stats') { loading(page); await (await VIEWS.stats()).statsView(page); }
+    else if (chatOn() && hash === '#/chat') { loading(page); await (await VIEWS.chat()).chatView(page); }
+    else if (chatOn() && hash === '#/chat-all') { loading(page); await (await VIEWS.chat()).allView(page); }
+    else if (chatOn() && (m = hash.match(/^#\/chat-new(?:\?report=([^&]+))?$/))) { loading(page); await (await VIEWS.chat()).newView(page, decodeURIComponent(m[1] || '')); }
+    else if (chatOn() && (m = hash.match(/^#\/chat\/([^?]+)(?:\?report=([^&]+))?$/))) { loading(page); await (await VIEWS.chat()).convView(page, decodeURIComponent(m[1]), decodeURIComponent(m[2] || '')); }
     else if (hash === '#/admin/users') { loading(page); await (await VIEWS.admin()).usersView(page); }
     else if (hash === '#/teams' || hash === '#/admin/teams') { loading(page); await (await VIEWS.teams()).teamsView(page); }
     else if (hash === '#/admin/catalog') { loading(page); await (await VIEWS.admin()).catalogView(page); }
@@ -198,6 +208,8 @@ async function start({ fresh = false } = {}) {
   await route();
   sync();
   idle(() => { VIEWS.editor().catch(() => {}); }); // abrir un informe será inmediato
+  // v2.27: mensajes del chat que esperaban sin cobertura (el módulo del chat también los envía al volver la red)
+  kv.get('chat:outbox').then((l) => { if (chatOn() && l && l.length) VIEWS.chat().then((c) => c.flushOutbox()).catch(() => {}); }).catch(() => {});
   registerSW();
 }
 
