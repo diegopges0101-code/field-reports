@@ -200,10 +200,12 @@ export async function buildPdf(model, opts) {
     ].filter(Boolean));
     if (model.kind === 'survey') col(365, 240, 'Purpose:', model.objective.map((o) => [{ text: o, bold: true }]));
     else {
-      const eqRows = model.equipment.map((e) => [{ text: 'Equipment: ', bold: true }, { text: e.label }, ...(e.value ? [{ text: '\n' }, { text: 'Model Numbers: ', bold: true }, { text: e.value }] : [])]);
+      // v2.25: una línea corta por equipo («TVRO antenna – Cobham SeaTel 14400-18 – S/N …»), el tipo en negrita
+      const lines = model.projectEquipment || [];
+      const eqRows = lines.map((l) => { const [t, ...rest] = l.split(' – '); return [{ text: t, bold: true }, ...(rest.length ? [{ text: ` – ${rest.join(' – ')}` }] : [])]; });
       const shown = col(365, 240, 'Project Details:', eqRows);
-      if (shown < model.equipment.length) {
-        model = { ...model, sections: [{ title: 'Equipment (continued)', blocks: [{ type: 'kv', rows: model.equipment.slice(shown).map((e) => [e.label, e.value || '-']) }] }, ...model.sections] };
+      if (shown < lines.length) {
+        model = { ...model, sections: [{ title: 'Equipment (continued)', blocks: [{ type: 'bullets', items: lines.slice(shown) }] }, ...model.sections] };
       }
     }
     if (model.kind === 'installation' && model.network.length) col(665, 240, 'Network Configuration:', model.network.map(([k, v]) => [{ text: `${k}: `, bold: true }, { text: v }]));
@@ -216,7 +218,9 @@ export async function buildPdf(model, opts) {
     items.push({ kind: 'title', lines: wrapRuns([{ text: s.title, bold: true }], COL_W, fonts, 10.5) });
     for (const b of s.blocks) {
       // v2.13: en la versión interna, un subtítulo en negrita (p. ej. el día del diario) no se queda solo al pie de una columna
-      if (b.type === 'p') items.push({ kind: 'p', keep: !!(model.internal && b.bold), lines: wrapRuns([{ text: b.text, bold: !!b.bold }], COL_W, fonts, FS) });
+      // v2.25: título de una antena (con varias): franja sombreada, en negrita y siempre con lo que la sigue
+      if (b.type === 'p' && b.head) items.push({ kind: 'head', lines: wrapRuns([{ text: b.text, bold: true }], COL_W - 16, fonts, FS).map((ln) => ln.map((w) => ({ ...w, strong: true }))) });
+      else if (b.type === 'p') items.push({ kind: 'p', keep: !!(model.internal && b.bold), lines: wrapRuns([{ text: b.text, bold: !!b.bold }], COL_W, fonts, FS) });
       if (b.type === 'bullets') b.items.forEach((t) => items.push({ kind: 'bullet', lines: wrapRuns([{ text: t }], COL_W - 12, fonts, FS) }));
       if (b.type === 'kv') b.rows.forEach(([k, v]) => items.push({ kind: 'kv', lines: wrapRuns([{ text: `${k}: `, bold: true }, { text: v }], COL_W, fonts, FS) }));
       if (b.type === 'box') { // v2.22: una tarea en su recuadro (si no cupiera en una columna, sale como texto normal)
@@ -243,6 +247,7 @@ export async function buildPdf(model, opts) {
     switch (it.kind) {
       case 'box': return 22 + it.lines.length * LH + 10 + 8;
       case 'title': return it.lines.length * 14 + 4;
+      case 'head': return it.lines.length * LH + 8 + 6;
       case 'p': return it.lines.length * LH + 6;
       case 'bullet': return it.lines.length * LH + 3;
       case 'kv': return it.lines.length * LH + 2;
@@ -273,7 +278,9 @@ export async function buildPdf(model, opts) {
     let need = hgt;
     // un título nunca se queda solo al final de una columna (va con al menos 3 líneas de lo siguiente)
     if (it.keep && items[i + 1]) need += Math.min(heightOf(items[i + 1]), 3 * LH + 6);
-    if (it.kind === 'title' || it.kind === 'thead') need += Math.min(heightOf(items[i + 1] || { kind: 'gap' }), 3 * LH + 6) + (it.kind === 'title' && items[i + 1]?.kind === 'thead' ? heightOf(items[i + 2] || {}) : 0);
+    // v2.25: el título de una antena se queda con sus primeras 4 líneas (no solo al pie de una columna)
+    if (it.kind === 'head') for (let k = i + 1; k < items.length && k <= i + 4 && ['kv', 'p', 'bullet'].includes(items[k].kind); k++) need += heightOf(items[k]);
+    else if (it.kind === 'title' || it.kind === 'thead') need += Math.min(heightOf(items[i + 1] || { kind: 'gap' }), 3 * LH + 6) + (it.kind === 'title' && items[i + 1]?.kind === 'thead' ? heightOf(items[i + 2] || {}) : 0);
     // la tabla resumen se mantiene entera si cabe en una columna
     if (it.kind === 'title' && items[i + 1]?.kind === 'thead') {
       let tot = hgt;
@@ -300,6 +307,13 @@ export async function buildPdf(model, opts) {
         else if (it.kind === 'p' || it.kind === 'kv') { it.lines.forEach((ln) => { drawRunsLine(p, ln, x, y, fonts, FS, C.gray); y += LH; }); y += it.kind === 'p' ? 6 : 2; }
         else if (it.kind === 'bullet') { text(p, '•', x + 1, y, FS, fonts.reg, C.gray); it.lines.forEach((ln) => { drawRunsLine(p, ln, x + 12, y, fonts, FS, C.gray); y += LH; }); y += 3; }
         else if (it.kind === 'gap') y += 8;
+        else if (it.kind === 'head') {
+          const bh = it.lines.length * LH + 8;
+          p.drawRectangle({ x, y: H - y - bh, width: COL_W, height: bh, color: C.light });
+          p.drawRectangle({ x, y: H - y - bh, width: 3, height: bh, color: C.blue });
+          it.lines.forEach((ln, j) => drawRunsLine(p, ln, x + 10, y + 4 + j * LH, fonts, FS, C.dark));
+          y += bh + 6;
+        }
         else if (it.kind === 'box') {
           const bh = heightOf(it) - 8;
           p.drawRectangle({ x, y: H - y - bh, width: COL_W, height: bh, borderColor: C.p3, borderWidth: 1, color: C.white });

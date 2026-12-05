@@ -316,12 +316,14 @@ export async function renderAnnotated(src, annots, { maxSide = 1600, quality = 0
 }
 
 // Miniaturas de la cuadrícula (640 px, con o sin marcas). Las más antiguas salen de la caché: no crece sin límite.
+// v2.24.1 F2: sin la imagen completa (aún bajando), se usa la miniatura del servidor (thumbData), con sus marcas encima.
 const thumbCache = new Map();
 export async function thumbFor(p) {
-  if (!p.dataUrl) return '';
-  const key = p.id + JSON.stringify(p.annots || []);
+  const src = p.dataUrl || p.thumbData;
+  if (!src) return '';
+  const key = p.id + (p.dataUrl ? ':f' : ':t') + JSON.stringify(p.annots || []);
   if (!thumbCache.has(key)) {
-    thumbCache.set(key, renderAnnotated(p.dataUrl, p.annots, { maxSide: 640, quality: 0.8 }));
+    thumbCache.set(key, renderAnnotated(src, p.annots, { maxSide: 640, quality: 0.8 }));
     if (thumbCache.size > 300) thumbCache.delete(thumbCache.keys().next().value);
   }
   return thumbCache.get(key);

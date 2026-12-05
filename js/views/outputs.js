@@ -8,24 +8,14 @@ import { api } from '../api.js';
 import { idb } from '../db.js';
 import { state, listPhotos, ensurePhotoData, sync, pendingCount, removeReport, saveLocal } from '../store.js';
 import { TEMPLATES, missingRequired } from '../templates.js';
-import { tr, lang } from '../i18n.js';
+import { tr } from '../i18n.js';
 import { buildDoc, emailSubject, emailBody, whatsappText, pdfFileName } from '../english.js';
 import { teamsOnServer, leadsReport, dotParts } from '../teams.js';
 import { can } from '../perms.js';
 import { userMailOn, sendMail, draftMail } from '../mailer.js';
-import { buildPdf, PDF_PALETTES } from '../pdf.js';
+import { buildPdf } from '../pdf.js';
 
-// ---------- Colores del PDF: se recuerdan en este dispositivo ----------
-const PALETTE_KEY = 'fr_pdf_palette';
-export function pdfPalette() { try { const v = localStorage.getItem(PALETTE_KEY); return PDF_PALETTES[v] ? v : 'original'; } catch { return 'original'; } }
-function setPdfPalette(v) { try { localStorage.setItem(PALETTE_KEY, v); } catch { /* sin almacenamiento: solo vale para esta sesión */ } }
-// Textos del selector en los tres idiomas de la app (no dependen del diccionario general)
-const PAL_TXT = {
-  es: { label: 'Colores del PDF', original: 'Original (azul)', gris: 'Blanco, negro y grises' },
-  en: { label: 'PDF colours', original: 'Original (blue)', gris: 'Black, white and greys' },
-  pt: { label: 'Cores do PDF', original: 'Original (azul)', gris: 'Preto, branco e cinzentos' },
-};
-let paletteNow = null; // elegido en pantalla (si localStorage no funciona)
+// v2.25: los colores del PDF los decide el informe (blanco, negro y grises; azul solo si es de gobierno: «Servicio»)
 import { renderAnnotated } from '../annot.js';
 
 function peopleFor(r) {
@@ -67,16 +57,8 @@ export async function generatePdf(r, onProgress, audience = 'client') {
   // Esquina superior de la portada: solo el email del usuario que genera/descarga el PDF (no la línea de contacto de la empresa)
   const me = state.user || {};
   const myEmail = (me.email || (state.people || []).find((p) => p.id === me.id)?.email || '').trim();
-  const bytes = await buildPdf(model, { companyName: cfg.company_name, footer: cfg.footer_text, contactLine: myEmail, logo: state.logo, photoData, palette: paletteNow || pdfPalette() });
+  const bytes = await buildPdf(model, { companyName: cfg.company_name, footer: cfg.footer_text, contactLine: myEmail, logo: state.logo, photoData, palette: model.palette || 'gris' });
   return { blob: new Blob([bytes], { type: 'application/pdf' }), model };
-}
-
-function paletteSelect() {
-  const t = PAL_TXT[lang()] || PAL_TXT.en;
-  const cur = paletteNow || pdfPalette();
-  const sel = h('select', { class: 'pdf-palette', 'data-nt': '', onchange: () => { paletteNow = sel.value; setPdfPalette(sel.value); } },
-    Object.keys(PDF_PALETTES).map((k) => h('option', { value: k, selected: k === cur, 'data-nt': '' }, t[k] || k)));
-  return h('label', { class: 'row', style: { gap: '8px', alignItems: 'center', marginTop: '10px' } }, h('span', { 'data-nt': '', style: { whiteSpace: 'nowrap' } }, t.label), sel);
 }
 
 export function outputsStep(r, { onChanged }) {
@@ -146,7 +128,6 @@ export function outputsStep(r, { onChanged }) {
           const m = modal('Vista previa', h('iframe', { class: 'pdf-frame', src: url, title: 'PDF' }));
           m.el.classList.add('wide');
         }) }, 'Vista previa')),
-      paletteSelect(),
       status));
 
     // ---------- NetSuite (v2.16, fase 4): correo interno + PDF completo a la dirección del Case ----------

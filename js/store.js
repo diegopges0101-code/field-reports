@@ -3,7 +3,9 @@ import { versionGte, PHOTO_LINKS_SERVER } from './elements.js';
 import { api, ApiError, getToken } from './api.js';
 import { idb, kv } from './db.js';
 import { TEMPLATES, initialData } from './templates.js';
-import { uid } from './ui.js';
+import { uid, makeThumb, blobToDataUrl } from './ui.js';
+import { runPool } from './pool.js';
+import { photoNet, makePost } from './photo-net.js';
 import { lang } from './i18n.js';
 import { mergeReport } from './merge.js';
 
@@ -13,6 +15,9 @@ const emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { deta
 export const photoLinksOnServer = () => versionGte(state.serverVersion, PHOTO_LINKS_SERVER);
 // Lo que se sincroniza de una foto aparte de la imagen: si cambia mientras se sube, se vuelve a enviar
 const photoMeta = (p) => JSON.stringify([p.caption ?? '', p.sort, p.category, p.annots || [], p.equipment_id || '', p.stage || '']);
+// v2.24.1 F2: la imagen va y viene directamente de Drive con un vale del servidor (o como siempre, con un servidor antiguo)
+const net = photoNet({ api, post: makePost(ApiError), ApiError });
+const b64 = (dataUrl) => String(dataUrl || '').split(',')[1] || '';
 
 // ---------------------------------------------------------------------
 // Arranque: datos de la empresa, usuarios, catálogo (con copia local)
@@ -228,8 +233,19 @@ export async function listPhotos(reportId, { cachedFirst = false } = {}) {
   return visible(await localAll());
 }
 
-/** Descarga la lista de fotos (sin imágenes) y la guarda en el dispositivo. */
-async function refreshPhotos(reportId) {
+/** Descarga la lista de fotos (sin imágenes) y la guarda en el dispositivo. v2.24.1 F2: las peticiones a la vez
+ *  del mismo informe (un paso con varias cuadrículas de fotos) comparten una sola. */
+const refreshing = new Map();
+function refreshPhotos(reportId) {
+  if (!refreshing.has(reportId)) refreshing.set(reportId, doRefreshPhotos(reportId).finally(() => refreshing.delete(reportId)));
+  return refreshing.get(reportId);
+}
+/** Cambia unos campos de una foto sobre lo que tenga ahora el dispositivo (no pisa lo que otro guardó entretanto). */
+async function patchPhoto(id, patch) {
+  const cur = await idb.get('photos', id);
+  if (cur) { Object.assign(cur, patch); await idb.put('photos', cur); }
+}
+async function doRefreshPhotos(reportId) {
   if (!navigator.onLine) return;
   const r = await idb.get('reports', reportId);
   if (!r || r.isNew) { await kv.set(`ph-${reportId}`, Date.now()); return; }
@@ -237,17 +253,22 @@ async function refreshPhotos(reportId) {
   const local = (await idb.all('photos')).filter((p) => p.reportId === reportId);
   const map = new Map(local.map((p) => [p.id, p]));
   let changed = false;
+  const thumbs = []; // v2.24.1 F2: miniaturas que hay que traer (fotos sin la imagen completa en este dispositivo)
   for (const s of server) {
     const l = map.get(s.id);
     // v2.14: equipo y etapa solo se leen si el servidor los envía (Code.gs 2.5.0); con uno antiguo se conserva lo del dispositivo
     const links = 'equipment_id' in s ? { equipment_id: s.equipment_id || '', stage: s.stage || '' } : {};
-    if (!l) { await idb.put('photos', { id: s.id, reportId, category: s.category, caption: s.caption, sort: s.sort, annots: s.annots || [], ...links, uploaded: true }); changed = true; }
-    else if (!l.pendingMeta && !l.deleted && (l.caption !== s.caption || l.sort !== s.sort || l.category !== s.category || JSON.stringify(l.annots || []) !== JSON.stringify(s.annots || [])
+    const thumbV = s.thumb_v || ''; // versión de la miniatura en el servidor ('' = no tiene)
+    if (s.thumb && !(l && l.dataUrl) && (!l || l.thumbDataV !== thumbV)) thumbs.push({ id: s.id, url: s.thumb, v: thumbV });
+    if (!l) {
+      if (!(await idb.get('photos', s.id))) await idb.put('photos', { id: s.id, reportId, category: s.category, caption: s.caption, sort: s.sort, annots: s.annots || [], ...links, uploaded: true, thumbV });
+      changed = true;
+    } else if (!l.pendingMeta && !l.deleted && (l.caption !== s.caption || l.sort !== s.sort || l.category !== s.category || JSON.stringify(l.annots || []) !== JSON.stringify(s.annots || [])
       || ('equipment_id' in s && ((l.equipment_id || '') !== links.equipment_id || (l.stage || '') !== links.stage)))) {
-      Object.assign(l, { caption: s.caption, sort: s.sort, category: s.category, annots: s.annots || [], ...links });
-      await idb.put('photos', l); changed = true;
-    }
+      await patchPhoto(s.id, { caption: s.caption, sort: s.sort, category: s.category, annots: s.annots || [], ...links, thumbV }); changed = true;
+    } else if ((l.thumbV || '') !== thumbV) await patchPhoto(s.id, { thumbV });
   }
+  if (thumbs.length) fetchThumbs(thumbs).then((n) => { if (n) emit('photos-refreshed', { reportId }); }).catch(() => {});
   // fotos borradas en otro dispositivo
   const ids = new Set(server.map((s) => s.id));
   for (const l of local) if (l.uploaded && !l.pendingMeta && !l.deleted && !ids.has(l.id)) { await idb.del('photos', l.id); changed = true; }
@@ -255,18 +276,65 @@ async function refreshPhotos(reportId) {
   if (changed) emit('photos-refreshed', { reportId });
 }
 
+/** v2.24.1 F2: trae las miniaturas (URL firmadas del servidor) de 3 en 3. Devuelve cuántas se guardaron. */
+async function fetchThumbs(list) {
+  let n = 0;
+  await runPool(list, 3, async (t) => {
+    const res = await fetch(t.url);
+    if (!res.ok) return;
+    const dataUrl = await blobToDataUrl(await res.blob());
+    const cur = await idb.get('photos', t.id);
+    if (!cur || cur.dataUrl) return;
+    cur.thumbData = dataUrl; cur.thumbDataV = t.v;
+    await idb.put('photos', cur); n++;
+  });
+  return n;
+}
+
+// Imágenes completas que se están bajando ahora (idFoto → promesa de la dataUrl, o undefined si no llegó):
+// el aviso de carga de una foto espera a la descarga que ya está en marcha en vez de pedirla otra vez.
+const inflight = new Map();
+const saveFull = async (id, dataUrl) => {
+  const cur = await idb.get('photos', id);
+  if (cur && !cur.dataUrl) { cur.dataUrl = dataUrl; await idb.put('photos', cur); }
+  return cur;
+};
+
 /** Asegura que cada foto tenga su imagen (descarga de Drive y guarda en el dispositivo). */
 export async function ensurePhotoData(photos, onProgress) {
   const missing = photos.filter((p) => !p.dataUrl);
-  for (let i = 0; i < missing.length; i += 3) { // bloques de 3: con fotos más grandes, cada respuesta pesa lo mismo que antes
-    const chunk = missing.slice(i, i + 3);
-    const got = await api('getPhotos', { ids: chunk.map((p) => p.id) });
-    for (const p of chunk) {
-      if (got[p.id]) { p.dataUrl = got[p.id]; await idb.put('photos', { ...p }); }
-    }
-    onProgress?.(Math.min(missing.length, i + 3), missing.length);
-  }
+  if (!missing.length) return photos;
+  let n = 0, err = null;
+  const mine = missing.filter((p) => !inflight.has(p.id));
+  const others = missing.filter((p) => inflight.has(p.id)).map((p) => inflight.get(p.id).then((u) => { if (u) { p.dataUrl = u; onProgress?.(++n, missing.length); } }));
+  const done = {};
+  for (const p of mine) inflight.set(p.id, new Promise((ok) => { done[p.id] = ok; }));
+  const saves = [], noThumb = [];
+  try {
+    await net.download(mine, { onGot: (id, url) => {
+      const p = mine.find((x) => x.id === id);
+      if (!p) return;
+      p.dataUrl = url;
+      onProgress?.(++n, missing.length);
+      done[id](url);
+      saves.push(saveFull(id, url).then((cur) => { if (cur && cur.uploaded && !cur.thumbV) noThumb.push({ id, url }); }));
+    } });
+  } catch (e) { err = e; }
+  finally { for (const p of mine) { done[p.id](p.dataUrl); inflight.delete(p.id); } }
+  await Promise.allSettled([...saves, ...others]);
+  // fotos sin miniatura en el servidor (subidas antes de F2 o con Apps Script): se hace aquí y se manda, de 2 en 2
+  // y sin esperar; si falla (servidor antiguo, informe emitido) da igual: se ve la completa
+  if (noThumb.length) runPool(noThumb, 2, async (x) => { await api('putThumb', { id: x.id, thumb: b64(await makeThumb(x.url)) }); }).catch(() => {});
+  if (err) throw err;
   return photos;
+}
+
+/** v2.24.1 F2: la imagen completa de una foto (para el aviso «Cargando la foto en calidad completa…»). */
+export async function fetchFullPhoto(p) {
+  if (!p.dataUrl && inflight.has(p.id)) { const u = await inflight.get(p.id); if (u) p.dataUrl = u; }
+  if (!p.dataUrl) await ensurePhotoData([p]);
+  if (!p.dataUrl) throw new ApiError('No se pudo descargar la foto', 'missing');
+  return p.dataUrl;
 }
 
 /** extra (v2.14): { equipment_id, stage } para las fotos de un equipo. */
@@ -274,6 +342,7 @@ export async function addPhoto(reportId, category, dataUrl, sort, extra = {}) {
   const p = { id: uid(), reportId, category, caption: '', sort, dataUrl, uploaded: false };
   if (extra.equipment_id) p.equipment_id = extra.equipment_id;
   if (extra.stage) p.stage = extra.stage;
+  p.thumbData = await makeThumb(dataUrl).catch(() => ''); // v2.24.1 F2: va al servidor con la foto
   await idb.put('photos', p);
   emit('report-state', { id: reportId });
   emit('photos-changed', { reportId });
@@ -284,6 +353,7 @@ export async function addPhoto(reportId, category, dataUrl, sort, extra = {}) {
 export async function updatePhoto(p, patch) {
   const cur = (await idb.get('photos', p.id)) || { ...p };
   Object.assign(cur, patch);
+  if (patch.dataUrl) { cur.thumbData = await makeThumb(patch.dataUrl).catch(() => ''); delete cur.pendingFile; }
   if (cur.uploaded) { cur.pendingMeta = true; if (patch.dataUrl) cur.pendingImage = true; }
   await idb.put('photos', cur);
   emit('photos-changed', { reportId: cur.reportId });
@@ -343,35 +413,66 @@ export async function sync() {
         } else { failed = true; state.lastError = e.message; if (e.code === 'offline') break; }
       }
     }
-    // 2. Fotos
+    // 2. Fotos (v2.24.1 F2: 3 a la vez; sin cobertura no se empiezan más y la cola queda como estaba)
     const reports = new Map((await idb.all('reports')).map((r) => [r.id, r]));
-    for (const p of await idb.all('photos')) {
+    const todo = (await idb.all('photos')).filter((p) => {
       const rep = reports.get(p.reportId);
-      if (rep && rep.isNew) continue; // el informe aún no existe en el servidor
-      try {
-        if (p.deleted) {
-          await api('deletePhoto', { id: p.id });
-          await idb.del('photos', p.id);
-        } else if (!p.uploaded) {
-          await api('uploadPhoto', { id: p.id, reportId: p.reportId, base64: p.dataUrl.split(',')[1], mime: 'image/jpeg', category: p.category, caption: p.caption, sort: p.sort, annots: p.annots || [], equipmentId: p.equipment_id || '', stage: p.stage || '' }, { timeout: 120000 });
-          const cur = await idb.get('photos', p.id);
-          if (cur) { cur.uploaded = true; if (photoMeta(cur) !== photoMeta(p)) cur.pendingMeta = true; await idb.put('photos', cur); }
-        } else if (p.pendingMeta) {
-          await api('updatePhoto', { id: p.id, caption: p.caption, sort: p.sort, category: p.category, annots: p.annots || [], equipmentId: p.equipment_id || '', stage: p.stage || '', base64: p.pendingImage ? p.dataUrl.split(',')[1] : undefined }, { timeout: 120000 });
-          const cur = await idb.get('photos', p.id);
-          if (cur && photoMeta(cur) === photoMeta(p)) { cur.pendingMeta = false; cur.pendingImage = false; await idb.put('photos', cur); }
-        }
-      } catch (e) {
-        failed = true; state.lastError = e.message;
-        if (e.code === 'offline') break;
-      }
-    }
+      return !(rep && rep.isNew) && (p.deleted || !p.uploaded || p.pendingMeta); // sin informe en el servidor aún, espera
+    });
+    const errs = await runPool(todo, 3, syncPhoto);
+    if (errs.length) { failed = true; state.lastError = errs[errs.length - 1].message; }
   } finally {
     state.syncing = false;
     const pend = await pendingCount();
     emit('sync', { state: failed ? 'error' : pend.total ? 'pending' : 'done', pending: pend });
     if (failed && navigator.onLine) scheduleSync(15000);
     else if (pend.total) scheduleSync(3000);
+  }
+}
+
+/** Una foto pendiente: borrarla, subirla o mandar sus cambios. La imagen, directa a Drive con vale si el servidor lo
+ *  admite; el archivo ya subido se recuerda (pendingFile) para no subirlo dos veces si falla el paso siguiente. */
+async function syncPhoto(p) {
+  if (p.deleted) {
+    await api('deletePhoto', { id: p.id });
+    await idb.del('photos', p.id);
+    return;
+  }
+  const meta = { caption: p.caption, sort: p.sort, category: p.category, annots: p.annots || [], equipmentId: p.equipment_id || '', stage: p.stage || '' };
+  const direct = async (send) => {
+    if (p.pendingFile) return p.pendingFile;
+    const f = await send(p);
+    if (f) {
+      const cur = await idb.get('photos', p.id);
+      if (cur && cur.dataUrl === p.dataUrl) { cur.pendingFile = f; await idb.put('photos', cur); }
+    }
+    return f;
+  };
+  if (!p.uploaded) {
+    const f = await direct(net.upload);
+    const img = f ? { fileId: f.fileId, receipt: f.receipt, thumb: b64(p.thumbData) || undefined } : { base64: b64(p.dataUrl) };
+    await api('uploadPhoto', { id: p.id, reportId: p.reportId, mime: 'image/jpeg', ...meta, ...img }, { timeout: 120000 });
+    const cur = await idb.get('photos', p.id);
+    if (cur) {
+      cur.uploaded = true; delete cur.pendingFile;
+      if (photoMeta(cur) !== photoMeta(p)) cur.pendingMeta = true;
+      if (cur.dataUrl !== p.dataUrl) { cur.pendingMeta = true; cur.pendingImage = true; } // la cambiaron mientras subía
+      await idb.put('photos', cur);
+      emit('photo-synced', { reportId: cur.reportId, id: cur.id, uploaded: true, pendingMeta: !!cur.pendingMeta });
+    }
+  } else if (p.pendingMeta) {
+    let img = {};
+    if (p.pendingImage) {
+      const f = await direct(net.replace);
+      img = f ? { fileId: f.fileId, receipt: f.receipt, thumb: b64(p.thumbData) || undefined } : { base64: b64(p.dataUrl) };
+    }
+    await api('updatePhoto', { id: p.id, ...meta, ...img }, { timeout: 120000 });
+    const cur = await idb.get('photos', p.id);
+    if (cur && photoMeta(cur) === photoMeta(p) && (!p.pendingImage || cur.dataUrl === p.dataUrl)) {
+      cur.pendingMeta = false; cur.pendingImage = false; delete cur.pendingFile;
+      await idb.put('photos', cur);
+      emit('photo-synced', { reportId: cur.reportId, id: cur.id, uploaded: true, pendingMeta: false });
+    }
   }
 }
 
