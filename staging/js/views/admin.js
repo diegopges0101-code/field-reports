@@ -8,6 +8,7 @@ import { can, grantable } from '../perms.js';
 import { API_URL } from '../config.js';
 import { connectMailer, forgetMailer, sendMail, mailAccount, userMailOn, isMailerUrl } from '../mailer.js';
 import { versionGte } from '../elements.js';
+import { usageRows, fmtBytes, fmtCount } from '../usage.js';
 
 // v2.19: roles que el usuario actual puede dar (los manda el servidor); «Jefe de equipo» solo con servidor ≥ 2.6.0
 const roles = (keep) => Object.fromEntries(Object.entries(ROLE_LABEL).filter(([k]) => (grantable().includes(k) || k === keep) && (k !== 'lead' || teamsOnServer())));
@@ -260,6 +261,7 @@ export async function companyView(page) {
         toggle(String(c.ai_enabled ?? 'true') !== 'false', (on) => { c.ai_enabled = String(on); mark(); }))),
     mailSection(),
     iconSection(),
+    state.user?.role === 'admin' ? usageSection() : null,
     bar);
 
   // v2.20: correo desde la cuenta de Google de cada usuario con el «servicio de correo personal» (Mailer.gs): sin Google Cloud
@@ -333,4 +335,91 @@ function iconSection() {
       catch (err) { toast(err.message); }
       b.disabled = false;
     } }, icon('download'), 'Descargar iconos para GitHub'));
+}
+
+// v2.25: «Consumo y límites» (solo administradores): cuánto se lleva de cada plan gratuito y «Pasar ahora a Drive»
+function usageSection() {
+  const body = h('div', { class: 'usage' }, h('p', { class: 'muted small' }, 'Cargando…'));
+  const num = (txt) => h('span', { 'data-nt': '' }, txt);
+  const meter = (r) => h('div', { class: 'usage-row' },
+    h('div', { class: 'usage-top' }, h('strong', {}, r.label),
+      h('span', { class: 'usage-val ' + r.level }, r.used == null ? r.text : num(r.text + (r.pct != null ? ` · ${String(r.pct).replace('.', ',')} %` : '')))),
+    h('div', { class: 'meter' }, h('i', { class: r.level, style: { width: Math.min(100, Math.max(r.pct || 0, r.pct ? 1 : 0)) + '%' } })),
+    h('div', { class: 'help' }, r.help));
+  const backupLine = (b) => h('p', { class: 'small mt' },
+    b ? [h('span', {}, 'Última copia a la hoja de cálculo:'), ' ', num(fmtDateTime(b.at)), ' ',
+      h('span', { class: 'pill ' + (b.ok ? 'ok' : 'bad') }, b.ok ? 'Bien' : 'Con error'), b.ok ? null : h('span', { class: 'muted small', 'data-nt': '' }, ' ' + (b.error || ''))]
+      : h('span', { class: 'muted' }, 'Aún no hay copia automática a la hoja de cálculo.'));
+  const monthsTable = (months) => (months || []).length ? h('details', { class: 'mt' },
+    h('summary', {}, 'Informes y fotos nuevos por mes'),
+    h('table', { class: 'usage-months' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Mes'), h('th', {}, 'Informes'), h('th', {}, 'Fotos'))),
+      h('tbody', {}, months.slice().reverse().map((m) => h('tr', {}, h('td', {}, num(m.month.slice(5) + '/' + m.month.slice(0, 4))), h('td', {}, num(fmtCount(m.reports))), h('td', {}, num(fmtCount(m.photos)))))))) : null;
+
+  async function load() {
+    let u;
+    try { u = await api('usage'); } catch (e) {
+      body.replaceChildren(h('p', { class: 'muted small' }, /Acción desconocida/.test(e.message) ? 'Se verá cuando la app use el servidor nuevo (Supabase).' : e.message));
+      return;
+    }
+    const rows = usageRows(u);
+    const group = (g, title) => { const rs = rows.filter((r) => r.group === g); return rs.length ? h('div', { class: 'usage-group' }, h('h5', {}, title), rs.map(meter)) : null; };
+    body.replaceChildren(
+      group('Supabase', 'Supabase (plan gratuito)'),
+      group('Google', 'Google') || h('p', { class: 'muted small' }, 'Google no ha contestado: su consumo no se puede ver ahora.'),
+      backupLine(u.backup),
+      monthsTable(u.months),
+      h('div', { class: 'row wrap mt' },
+        h('button', { type: 'button', class: 'btn', onclick: () => offload(load) }, icon('cloud'), 'Pasar ahora a Drive'),
+        h('button', { type: 'button', class: 'btn', onclick: () => load() }, icon('sync'), 'Actualizar')),
+      h('p', { class: 'muted small' }, h('span', {}, 'Medido:'), ' ', num(fmtDateTime(u.measuredAt))));
+  }
+  load();
+  return h('section', { class: 'card ad-section' },
+    h('div', { class: 'ad-sec-head' }, h('h4', {}, 'Consumo y límites'),
+      h('p', { class: 'muted small' }, 'Lo que se lleva gastado de los planes gratuitos. Verde: bien; naranja: desde el 70 %; rojo: desde el 90 %.')),
+    body);
+}
+
+// «Pasar ahora a Drive»: elige qué, mira cuánto es (vista previa) y confirma
+function offload(after) {
+  const sel = h('select', {},
+    [['6', 'Emitidos o archivados hace más de 6 meses'], ['3', 'Emitidos o archivados hace más de 3 meses'], ['12', 'Emitidos o archivados hace más de 12 meses'], ['0', 'Todos los emitidos y archivados']]
+      .map(([v, t]) => h('option', { value: v }, t)));
+  const info = h('div', { class: 'offload-info' });
+  const go = h('button', { class: 'btn primary', disabled: true, onclick: () => run() }, 'Pasar a Drive');
+  const num = (txt) => h('b', { 'data-nt': '' }, txt);
+  let token = 0;
+  async function preview() {
+    const mine = ++token;
+    go.disabled = true;
+    info.replaceChildren(h('p', { class: 'muted small' }, 'Calculando…'));
+    let p;
+    try { p = await api('offloadPreview', { months: Number(sel.value) }); } catch (e) { if (mine === token) info.replaceChildren(h('p', { class: 'error' }, e.message)); return; }
+    if (mine !== token) return;
+    const any = p.json.count > 0 || p.thumbs.count > 0;
+    info.replaceChildren(
+      h('p', {}, h('span', {}, 'Informes:'), ' ', num(`${fmtCount(p.json.count)} (${fmtBytes(p.json.bytes)})`)),
+      h('p', {}, h('span', {}, 'Miniaturas de fotos:'), ' ', num(`${fmtCount(p.thumbs.count)} (${fmtBytes(p.thumbs.bytes)})`)),
+      h('p', { class: 'muted small' }, any
+        ? 'Antes se hace una copia a la hoja de cálculo. Los informes se siguen viendo igual; abrir uno antiguo tarda un poco más.'
+        : 'Nada que pasar con esta opción.'));
+    go.disabled = !any;
+  }
+  async function run() {
+    go.disabled = true; sel.disabled = true;
+    info.replaceChildren(h('p', { class: 'muted small' }, 'Pasando a Drive… puede tardar un par de minutos. No cierres esta ventana.'));
+    try {
+      const r = await api('offloadRun', { months: Number(sel.value) }, { timeout: 170000 });
+      m.close();
+      toast(r.more ? 'Hecho en parte: vuelve a pulsar «Pasar ahora a Drive» para seguir' : (r.failed ? 'Hecho, pero algunos informes no se pudieron pasar (se reintentará)' : 'Hecho: pasado a Drive'));
+      after();
+    } catch (e) { info.replaceChildren(h('p', { class: 'error' }, e.message)); sel.disabled = false; go.disabled = false; }
+  }
+  sel.addEventListener('change', preview);
+  const m = modal('Pasar ahora a Drive', h('div', {},
+    h('p', { class: 'small' }, 'Deja sitio en Supabase llevando a la carpeta de Google Drive lo de los informes ya cerrados.'),
+    h('div', { class: 'field full' }, h('label', { class: 'label' }, 'Qué pasar'), sel),
+    info), [h('button', { class: 'btn', onclick: () => m.close() }, 'Cancelar'), go]);
+  preview();
 }
