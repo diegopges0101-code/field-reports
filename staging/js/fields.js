@@ -3,7 +3,8 @@ import { icon } from './svg.js';
 import { h, uid, toast, confirmBox, confirmDelete, modal } from './ui.js';
 import { normVal, sameVal, customOf, customPatch, oneValue, bandsOf, bandPatch, addUnique } from './multi.js';
 import { photosField } from './photos.js';
-import { OPT, modality } from './templates.js';
+import { OPT } from './templates.js';
+import { hasSatSvc, antennaSystem } from './systems.js';
 import { photoElements, elementName, PHOTO_EQUIPMENT, PHOTO_SERIAL, versionGte } from './elements.js';
 import { listPhotos, deletePhoto, updatePhoto, photoLinksOnServer, state } from './store.js';
 import { readSerial } from './serial.js';
@@ -13,7 +14,7 @@ import { aiFieldButton } from './ai.js';
 import { richText } from './richtext.js';
 import { speechLang, tr, locale } from './i18n.js';
 import { signatureField } from './signature.js';
-import { antennaUnits, unitValues, unitData, unitFilled } from './units.js';
+import { fieldUnits, unitValues, unitData, unitFilled } from './units.js';
 import { manages } from './teams.js';
 import { tasksField } from './tasks.js';
 import { LOG_KIND, logPeople, logTotals, logWarnings, sortedLog, entryHasContent, nextLogDate, hoursOf, fmtHours, entryEditable, entryAuthor, initials } from './worklog.js';
@@ -58,6 +59,8 @@ export function renderField(f, ctx) {
     case 'select':
       return wrap(optionSelect(f.options || [], v ?? '', f.allowOther, ctx.data[`${f.key}_other`] ?? '', ro,
         (val) => set(val, true), (other) => ctx.set(`${f.key}_other`, other, false), f.noEmpty));
+    case 'customFields': // v2.25: campos añadidos a mano en «Equipment details» y «+ Añadir campo»
+      return customFields(f, ctx, ro);
     case 'perAntenna': // v2.22: las mismas opciones, una tarjeta por antena
       return h('div', { class: 'field full' }, label, perAntenna(f, ctx, ro), help);
     case 'signature': // v2.21
@@ -552,7 +555,9 @@ function equipmentEditor(catalog, rows0, ro, onChange0, dc = () => ({}), ctx = n
     }),
     ro ? null : h('div', { class: 'chips' },
       h('button', { type: 'button', class: 'chip add', onclick: () => add('Starlink', 'antenna') }, '+ Antena Starlink'),
-      h('button', { type: 'button', class: 'chip add', onclick: () => add('OneWeb', 'antenna') }, '+ Otra antena (OneWeb, VSAT, TVRO…)'),
+      h('button', { type: 'button', class: 'chip add', onclick: () => add('VSAT', 'antenna') }, '+ Antena VSAT'),
+      h('button', { type: 'button', class: 'chip add', onclick: () => add('TVRO', 'antenna') }, '+ Antena TVRO'),
+      h('button', { type: 'button', class: 'chip add', onclick: () => add('OneWeb', 'antenna') }, '+ Antena OneWeb'),
       h('button', { type: 'button', class: 'chip add', onclick: () => add('VSAT', 'accessory') }, '+ Accesorios / dispositivos (módem, BUC, LNB…)'),
       h('button', { type: 'button', class: 'chip add', onclick: () => add('Peplink', 'router') }, '+ Router Peplink'),
       h('button', { type: 'button', class: 'chip add', onclick: () => add('SIM', 'sim') }, '+ SIM'),
@@ -564,14 +569,19 @@ function equipmentEditor(catalog, rows0, ro, onChange0, dc = () => ({}), ctx = n
 // Pruebas Starlink: un bloque por cada antena añadida en "Equipos"
 // ---------------------------------------------------------------------
 function antennaTests(ctx, ro) {
-  const antennas = (ctx.data.equipment || []).filter((e) => e.kind === 'antenna');
+  // v2.25: solo las antenas Starlink (y cualquier otra que ya tenga pruebas escritas)
+  const els = photoElements('installation', ctx.data);
+  const named = (ctx.data.equipment || []).map((e, i) => ({ e, el: els[i] })).filter((x) => x.e.kind === 'antenna');
+  const testsOf = (id) => ctx.data.sl_tests?.[id];
+  const keep = named.filter((x) => antennaSystem(x.e) === 'Starlink' || (testsOf(x.e.id) && Object.values(testsOf(x.e.id)).some((v) => v !== '' && v != null)));
+  const antennas = keep.map((x) => x.e);
   const all = { ...(ctx.data.sl_tests || {}) };
   // Informes antiguos: los campos sueltos pasan a la primera antena
   if (!ctx.data.sl_tests && ['sl_status', 'sl_down', 'sl_up', 'sl_latency', 'sl_obstructions', 'sl_notes'].some((k) => ctx.data[k] != null && ctx.data[k] !== '')) {
     const key = antennas[0]?.id || '_';
     all[key] = { status: ctx.data.sl_status, obstructions: ctx.data.sl_obstructions, down: ctx.data.sl_down, up: ctx.data.sl_up, latency: ctx.data.sl_latency, notes: ctx.data.sl_notes };
   }
-  const blocks = antennas.length ? antennas.map((a, i) => ({ key: a.id, title: `Antena ${i + 1}`, sub: [a.model === '__other' ? a.modelOther : a.model, a.serial && `S/N ${a.serial}`, a.kit && `Kit ${a.kit}`].filter(Boolean).join(' · ') })) : [{ key: '_', title: 'Starlink', sub: 'Añade las antenas en el paso "Equipos" para tener una prueba por antena' }];
+  const blocks = antennas.length ? antennas.map((a, i) => ({ key: a.id, title: keep.length > 1 ? elementName(keep[i].el, tr) : `${tr('Antena')} ${i + 1}`, sub: [a.model === '__other' ? a.modelOther : a.model, a.serial && `S/N ${a.serial}`, a.kit && `Kit ${a.kit}`].filter(Boolean).join(' · ') })) : [{ key: '_', title: 'Starlink', sub: 'Añade las antenas en el paso "Equipos" para tener una prueba por antena' }];
   const set = (key, patch, re) => { all[key] = { ...(all[key] || {}), ...patch }; ctx.set('sl_tests', { ...all }, re); };
   const sel = (key, k, opts) => h('select', { disabled: ro, onchange: (e) => set(key, { [k]: e.target.value }, false) },
     h('option', { value: '' }, '— Elegir —'), opts.map((o) => h('option', { value: o.v, selected: (all[key] || {})[k] === o.v }, o.es)));
@@ -743,7 +753,7 @@ function antennaList(ctx, rows0, ro, onChange0, dc = () => ({})) {
 const cloneIds = (v) => (Array.isArray(v) ? v.map(cloneIds) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'id' ? uid() : cloneIds(x)])) : v);
 function perAntenna(f, ctx, ro) {
   const type = ctx.report?.type || (f.units === 'surveyExtra' ? 'survey' : 'installation');
-  const units = antennaUnits(type, ctx.data, f.units);
+  const units = fieldUnits(type, ctx.data, f);
   let map = { ...(ctx.data[f.key] || {}) };
   const save = (re) => ctx.set(f.key, { ...map }, re);
   const title = (u) => {
@@ -778,6 +788,34 @@ function perAntenna(f, ctx, ro) {
       copy && filled ? h('div', { class: 'row mt' }, copy) : null);
   });
   return h('div', { class: 'stack unit-list' }, cards);
+}
+
+/**
+ * v2.25: «+ Añadir campo» de una tarjeta de «Equipment details».
+ * Ofrece los campos de f.pool que no se ven (los quitados o los de otro tipo: se apuntan en f.moreKey)
+ * y «Otro campo», con nombre y valor escritos por el técnico (filas { id, label, value } en f.key).
+ */
+function customFields(f, ctx, ro) {
+  let rows = [...(ctx.data[f.key] || [])];
+  const save = (re) => ctx.set(f.key, rows.map((r) => ({ ...r })), re);
+  const hidden = f.pool.filter((sf) => sf.type !== 'customFields' && sf.showIf && !sf.showIf(ctx.data));
+  const rowEl = (r) => h('div', { class: 'row custom-field' },
+    h('input', { style: { flex: 2 }, placeholder: 'Nombre del campo', value: r.label || '', disabled: ro, oninput: (e) => { r.label = e.target.value; save(false); } }),
+    h('input', { style: { flex: 3 }, placeholder: 'Valor', value: r.value || '', disabled: ro, oninput: (e) => { r.value = e.target.value; save(false); } }),
+    ro ? null : h('button', { type: 'button', class: 'btn small danger', title: 'Quitar', onclick: async () => {
+      if ((r.label || r.value) && !(await confirmBox('¿Quitar este campo?', 'Quitar'))) return;
+      rows = rows.filter((x) => x.id !== r.id); save(true);
+    } }, icon('trash', { size: 16 })));
+  const add = ro ? null : h('select', { class: 'add-field', onchange: (e) => {
+    const v = e.target.value; e.target.value = '';
+    if (v === '__custom') { rows = [...rows, { id: uid(), label: '', value: '' }]; save(true); }
+    else if (v) ctx.set(f.moreKey, [...new Set([...(ctx.data[f.moreKey] || []), v])], true);
+  } },
+  h('option', { value: '' }, '+ Añadir campo'),
+  hidden.map((sf) => h('option', { value: sf.key }, sf.labelFor ? sf.labelFor(ctx.data) : sf.label)),
+  h('option', { value: '__custom' }, 'Otro campo (escribe el nombre)'));
+  if (ro && !rows.length) return null;
+  return h('div', { class: 'field full' }, rows.length ? h('label', { class: 'label' }, f.label) : null, h('div', { class: 'stack' }, rows.map(rowEl)), add);
 }
 
 /** Lista de material con cantidades: lo que se deja en el sitio (mode 'left') o lo que hay que aprovisionar ('supply'). */
@@ -941,7 +979,7 @@ function workLog(ctx, rows0, roAll, onChange0, dc = () => ({})) {
 function photoOpts(ctx) {
   return {
     elements: () => photoElements(ctx.report.type, ctx.data),
-    stages: () => ctx.report.type === 'installation' && modality(ctx.data) === 'vsat',
+    stages: () => ctx.report.type === 'installation' && hasSatSvc(ctx.data),
   };
 }
 const ELEMENT_ADD = [{ category: PHOTO_EQUIPMENT, label: 'Foto del equipo' }, { category: PHOTO_SERIAL, label: 'Foto del nº de serie' }];

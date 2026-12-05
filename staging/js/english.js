@@ -2,7 +2,8 @@ import { TEMPLATES, allFields, docTitle, jobType, modality, JOB_TYPES } from './
 import { photoElements, elementPhotoRank, PHOTO_SERIAL, STAGES } from './elements.js';
 import { LOG_KIND, logPeople, logTotals, sortedLog, entryHasContent, hoursOf, fmtHours, entryAuthor } from './worklog.js';
 import { oneValue, bandText } from './multi.js';
-import { antennaUnits, unitValues, unitData, unitPath, unitFilled } from './units.js';
+import { fieldUnits, unitValues, unitData, unitPath, unitFilled } from './units.js';
+import { antennaSystem, unitSystem } from './systems.js';
 import { plainMarks } from './marks.js';
 /** Campos de las antenas 2, 3… con «Otro» que se traducen (textos descriptivos, no datos técnicos). */
 const EXTRA_TR = { role: 'Función', location: 'Emplazamiento', surface: 'Tipo de superficie' };
@@ -31,7 +32,7 @@ export function getTranslatables(r, photos) {
     };
     const push = pushOut;
     // v2.22: campos de cada antena. Ruta «campo.antena.subcampo»; los valores de antes conservan su ruta de siempre.
-    const perAntenna = (f) => antennaUnits(r.type, d, f.units).forEach((u) => {
+    const perAntenna = (f) => fieldUnits(r.type, d, f).forEach((u) => {
         const { values, legacy } = unitValues(f, d, u);
         const ud = unitData(f, d, values, u);
         const who = u.general ? '' : f.units === 'surveyExtra' ? `Antena ${u.n} – ` : `${u.el?.es || `Antena ${u.n}`} – `;
@@ -89,6 +90,11 @@ export function getTranslatables(r, photos) {
                 push(`${f.key}.${t.id}.title`, `Tarea ${i + 1} – qué hay que hacer`, t.title);
                 push(`${f.key}.${t.id}.detail`, `Tarea ${i + 1} – detalle`, t.detail);
                 push(`${f.key}.${t.id}.note`, `Tarea ${i + 1} – nota`, t.note);
+            });
+        if (f.type === 'customFields') // v2.25: campos con nombre propio de «Equipment details» (nombre y valor)
+            v?.forEach((c, i) => {
+                push(`${f.key}.${c.id}.label`, `Campo añadido ${i + 1} – nombre`, c.label);
+                push(`${f.key}.${c.id}.value`, `Campo añadido ${i + 1} – valor`, c.value);
             });
         if (f.type === 'materialList')
             v?.forEach((m, i) => {
@@ -219,7 +225,7 @@ export function buildDoc(ctx) {
         if (!f || (f.showIf && !f.showIf(d)))
             return [];
         const fmap = Object.fromEntries(f.fields.map((sf) => [sf.key, sf]));
-        return antennaUnits(report.type, d, f.units).map((u) => {
+        return fieldUnits(report.type, d, f).map((u) => {
             const { values: v, legacy } = unitValues(f, d, u);
             const ud = unitData(f, d, v, u);
             const vis = (k) => { const sf = fmap[k]; return !sf?.showIf || sf.showIf(ud); };
@@ -240,6 +246,9 @@ export function buildDoc(ctx) {
                     return arr;
                 },
                 rows: (k) => (vis(k) && Array.isArray(v[k]) ? v[k] : []),
+                // v2.25: campos con nombre propio («+ Añadir campo»): [[nombre, valor]] traducidos
+                custom: (k) => (vis(k) && Array.isArray(v[k]) ? v[k] : []).filter((r) => String(r.label ?? '').trim() && String(r.value ?? '').trim())
+                    .map((r, i) => [tx(path(`${k}.${r.id}.label`), r.label, `${lbl(k)} ${i + 1} – nombre`), tx(path(`${k}.${r.id}.value`), r.value, `${lbl(k)} ${i + 1} – valor`)]),
                 rcol: (k, r, i, c) => {
                     const sf = fmap[k], col = sf.columns.find((x) => x.key === c);
                     const x = r[c];
@@ -338,6 +347,7 @@ export function buildDoc(ctx) {
     const summary = [];
     let objective = [];
     let network = [];
+    let projectEquipment = []; // v2.25: «Project Details» del PDF, una línea por equipo principal
     let result = '';
     if (isSurvey) {
         // ---------------- SURVEY ----------------
@@ -597,6 +607,44 @@ export function buildDoc(ctx) {
         const power = chips('power');
         const ids = (e) => [e.serial?.trim() ? `S/N ${e.serial.trim()}` : '', e.kit?.trim() ? `Kit ${e.kit.trim()}` : ''].filter(Boolean).join(' · ');
         const multiAnt = antennas.length > 1;
+        // ---- v2.25: tipo de cada antena, título destacado y «Project Details» ----
+        const els = photoElements(report.type, d);
+        const elOf = (id) => els[(d.equipment ?? []).findIndex((e) => e.id === id)];
+        const allAnts = (d.equipment ?? []).filter((e) => e.kind === 'antenna');
+        // el «Tipo de sistema» que un informe antiguo ya tenía (en la antena, o suelto para la primera) manda sobre el fabricante
+        const assetOf = (a) => d.vs_units?.[a.id]?.vs_asset || (allAnts[0]?.id === a.id && !d.vs_units?.[a.id] ? d.vs_asset : '') || '';
+        const sysName = (a) => { const sy = unitSystem({ ...d, vs_asset: assetOf(a), __unit: a.id }); return sy === 'Other' ? ((a.manufacturerOther ?? '').trim() || 'Other') : sy; };
+        const antHead = (a) => `${elOf(a.id)?.enHead || 'Antenna'} – ${sysName(a)}`;
+        const HEAD = (text) => (text ? { type: 'p', text, bold: true, head: true } : null);
+        const stripMan = (m, man) => (man && m.toLowerCase().startsWith(man.toLowerCase() + ' ') ? m.slice(man.length + 1) : m);
+        const freeModel = (a) => { const m0 = (a.modelOther ?? '').trim() || (a.model !== '__other' ? a.model || '' : ''); const brand = (a.brand ?? '').trim();
+            return { brand, m0, full: [brand && !m0.toLowerCase().includes(brand.toLowerCase()) ? brand : '', m0].filter(Boolean).join(' ') }; };
+        const qtyOf = (x) => (x.qty && x.qty > 1 ? ` (x${x.qty})` : '');
+        projectEquipment = (d.equipment ?? []).flatMap((e) => {
+            const sn = e.serial?.trim();
+            const modems = (e.parts ?? []).filter((p) => p.type === 'Modem' && (p.brand || p.model || p.serial)).map((p) => ['Modem', [p.brand, p.model].map((x) => (x ?? '').trim()).filter(Boolean).join(' ') + qtyOf(p), p.serial?.trim() ? `S/N ${p.serial.trim()}` : ''].filter(Boolean).join(' – '));
+            if (e.kind === 'antenna') {
+                const starlink = antennaSystem(e) === 'Starlink';
+                const model = starlink ? stripMan(modelOf(e), 'Starlink') : freeModel(e).full;
+                const id = sn ? `S/N ${sn}` : starlink && e.kit?.trim() ? `Kit ${e.kit.trim()}` : '';
+                return model || id ? [[`${sysName(e)} antenna`, model ? model + qtyOf(e) : '', id].filter(Boolean).join(' – '), ...modems] : modems;
+            }
+            if (e.kind === 'router') {
+                const man = e.manufacturer === 'Other' ? (e.manufacturerOther ?? '').trim() : e.manufacturer || '';
+                const model = stripMan(modelOf(e), man);
+                return model || sn ? [[['Peplink', 'Starlink'].includes(man) ? `${man} router` : 'Modem / router', model ? model + qtyOf(e) : '', sn ? `S/N ${sn}` : ''].filter(Boolean).join(' – '), ...modems] : modems;
+            }
+            return modems;
+        });
+        /** Fabricante, modelo, S/N y kit de una antena (los de «Equipos»), en ese orden. */
+        const antennaIdRows = (a) => {
+            if (antennaSystem(a) === 'Starlink') return [['Manufacturer', 'Starlink'], ['Model', stripMan(modelOf(a), 'Starlink')], ['S/N', a.serial?.trim() ?? ''], ['Kit', a.kit?.trim() ?? '']];
+            const { brand, m0 } = freeModel(a);
+            const fa = freeAntenna(a, 'modelOther');
+            const dia = (a.diameter ?? '').toString().trim();
+            const extras = [dia ? `${dia} ${a.dunit || 'm'}` : '', fa.band ? `${fa.band} band${fa.band.includes(', ') ? 's' : ''}` : '', fa.antType].filter(Boolean);
+            return [['Manufacturer', brand], ['Model', m0 ? `${m0}${extras.length ? ` (${extras.join(' · ')})` : ''}` : extras.join(' · ')], ['S/N', a.serial?.trim() ?? '']];
+        };
         const job = jobType(d);
         // --- Mantenimiento: motivo, diagnóstico y trabajos (v2.13)
         add('@2|Reason for the visit', [KV([['Type of maintenance', sel('mt_type')]]), P(txt('mt_reason'))]);
@@ -623,27 +671,46 @@ export function buildDoc(ctx) {
             P(siteChecks.length ? `Site condition: ${siteChecks.join(', ')}.` : ''),
             P(txt('dm_site') ? `${siteChecks.length ? 'Details' : 'Site condition after removal'}: ${txt('dm_site')}` : ''),
         ]);
+        // --- v2.25: «Equipment details» de cada antena (lo de «Equipos» primero, luego su tarjeta). Varias antenas: título destacado.
+        const vsAll = unitsOf('vs_units');
+        const vsNamed = vsAll.filter((x) => !x.u.general).length > 1;
+        add('@2|Equipment details', vsAll.flatMap((x) => {
+            const a = x.u.general ? null : x.u.row;
+            const sy = unitSystem({ ...d, ...x.values, __unit: x.u.id });
+            const vt = ['VSAT', 'TVRO', 'VSAT + TVRO'].includes(sy);
+            const rows = [...(a ? antennaIdRows(a) : []),
+                [vt ? 'Antenna (ADE) location' : 'Antenna location', x.plain('vs_location')],
+                [({ Starlink: 'PCU location', OneWeb: 'BDU location (rack)' })[sy] || 'BDE location (rack)', x.plain('vs_bde_location')],
+                [vt ? 'IFL / Converters / Comments' : 'IFL', x.sel('vs_ifl')], ['BUC', x.plain('vs_buc')],
+                [sy === 'TVRO' ? 'Feed / Filter / LNB' : 'Feed / LNB', x.plain('vs_feed')], ['Filter', x.plain('vs_filter')], ['Air conditioner', x.plain('vs_ac')],
+                [sy === 'OneWeb' ? 'BDU (CNX) / IP' : 'ACU / IP address', x.plain('vs_ip')], ['Gyro', x.sel('vs_gyro')], ['GPS', x.sel('vs_gps')],
+                ['Mask', x.plain('vs_mask')], ['Gateway', x.plain('vs_gateway')], ['IFL length', x.nv('vs_ifl_length', 'm')], ['System type', x.sel('vs_asset')],
+                ['Comments', x.txt('vs_comments')], ['Blockage zones', x.txt('vs_blockage')], ...x.custom('vs_custom')];
+            if (!rows.some(([, v]) => v)) return [];
+            return [vsNamed && a ? HEAD(antHead(a)) : null, KV(rows)];
+        }));
         // --- 2. Instalación (numeración automática más abajo)
         // v2.22: montaje y cable de cada antena. Una sola con datos: igual que siempre (superficie y notas al final)
         const inst = unitsWithData('inst_units');
         const instOf = (a) => inst.us.find((x) => x.u.id === a.id);
         const mountingBlocks = [];
         if (job === 'installation') antennas.forEach((a, i) => {
-            mountingBlocks.push(multiAnt ? P(`${a.manufacturer === 'Other' ? (a.manufacturerOther ?? '').trim() : a.manufacturer || 'Starlink'} antenna ${i + 1}`.trim(), true) : null);
+            // v2.25: modelo y S/N ya salen en «Equipment details»; aquí, cómo quedó montada (título destacado con varias)
             const fa = FREE.includes(a.manufacturer) ? freeAntenna(a, 'modelOther') : null;
             const own = inst.named ? instOf(a) : null;
-            mountingBlocks.push(KV([['Antenna', fa?.free ? fa.name : modelOf(a)], ['Band / type', fa?.specs ?? ''], ['Serial / Kit', ids(a)], ['Mount', mountOf(a)], ['Surface', own ? own.sel('mount_surface') : '']]));
+            const b = [KV([['Mount', mountOf(a)], ['Surface', own ? own.sel('mount_surface') : '']])];
             const n = tx(`equipment.${a.id}.notes`, a.notes, 'Notas antena');
-            if (n) mountingBlocks.push(P(n));
-            if (own) mountingBlocks.push(P(own.txt('mount_notes')));
+            if (n) b.push(P(n));
+            if (own) b.push(P(own.txt('mount_notes')));
             const pl = fa ? partLines(a.parts, `equipment.${a.id}`) : [];
-            if (pl.length) mountingBlocks.push(P('Accessories and devices used:', true), B(pl.map(lineText)));
+            if (pl.length) b.push(P('Accessories and devices used:', true), B(pl.map(lineText)));
+            if (b.some(Boolean)) mountingBlocks.push(multiAnt ? HEAD(antHead(a)) : null, ...b);
         });
         const one = !inst.named ? inst.us[0] : null;
         // con varias antenas: las que tienen datos pero no salen arriba (sin modelo ni S/N) van aquí con su nombre
         const notShown = inst.named ? inst.us.filter((x) => job !== 'installation' || !antennas.some((a) => a.id === x.u.id)) : [];
         add('@2|Antenna Mounting', [...mountingBlocks,
-            ...notShown.flatMap((x) => { const b = [KV([['Surface', x.sel('mount_surface')]]), P(x.txt('mount_notes'))]; return b.some(Boolean) ? [P(x.name || 'Antenna', true), ...b] : []; }),
+            ...notShown.flatMap((x) => { const b = [KV([['Surface', x.sel('mount_surface')]]), P(x.txt('mount_notes'))]; return b.some(Boolean) ? [x.u.row && !x.u.general ? HEAD(antHead(x.u.row)) : HEAD(x.name || 'Antenna'), ...b] : []; }),
             KV([['Surface', one ? one.sel('mount_surface') : '']]), P(one ? one.txt('mount_notes') : '')]);
         const cableBlocks = (x) => [KV([
             ['Building entry', x.sel('cable_entry')],
@@ -651,7 +718,7 @@ export function buildDoc(ctx) {
             ['Total cable length installed', x.nv('cable_length', 'm')],
         ]), P(x.txt('cable_notes'))];
         add('@2|Cable Routing', inst.named
-            ? inst.us.flatMap((x) => { const b = cableBlocks(x); return b.some(Boolean) ? [P(x.name || 'Antenna', true), ...b] : []; })
+            ? inst.us.flatMap((x) => { const b = cableBlocks(x); return b.some(Boolean) ? [x.u.row && !x.u.general ? HEAD(antHead(x.u.row)) : HEAD(x.name || 'Antenna'), ...b] : []; })
             : one ? cableBlocks(one) : []);
         add('@2|Rack Installation', [
             KV([['Rack location', txt('rack_location')]]),
@@ -667,17 +734,9 @@ export function buildDoc(ctx) {
             const t = (a && tests[a.id]) || (i === 0 ? (tests._ ?? legacy) : {});
             return t || {};
         };
-        // v2.22: el sistema de cada antena VSAT / TVRO (una sola con datos: igual que siempre)
-        const vs = unitsWithData('vs_units');
-        add('@2|VSAT / TVRO system', vs.us.flatMap((x) => {
-            const ipLine = [x.plain('vs_ip'), x.plain('vs_mask') && `mask ${x.plain('vs_mask')}`, x.plain('vs_gateway') && `gateway ${x.plain('vs_gateway')}`].filter(Boolean).join(', ');
-            return [vs.named ? P(x.name || 'Antenna', true) : null,
-                KV([['System type', x.sel('vs_asset')], ['Antenna (ADE) location', x.plain('vs_location')], ['BDE location', x.plain('vs_bde_location')],
-                    ['IFL', [x.sel('vs_ifl'), x.nv('vs_ifl_length', 'm')].filter(Boolean).join(', ')], ['Feed / LNB', x.plain('vs_feed')], ['Filter', x.plain('vs_filter')],
-                    ['Gyro', x.sel('vs_gyro')], ['GPS', x.sel('vs_gps')], ['IP address', ipLine]]),
-                P(x.txt('vs_blockage') ? `Blockage zones: ${x.txt('vs_blockage')}` : '')];
-        }));
-        const antList = !visible('sl_tests') ? [] : antennas.length ? antennas : [null];
+        // v2.25: pruebas Starlink solo de las antenas Starlink (y de las que ya tengan pruebas escritas)
+        const slAnts = antennas.filter((a) => antennaSystem(a) === 'Starlink' || Object.values(tests[a.id] ?? {}).some((v) => v !== '' && v != null));
+        const antList = !visible('sl_tests') ? [] : slAnts.length ? slAnts : [null];
         antList.forEach((a, i) => {
             const t = testOf(a, i);
             const lines = [];
@@ -690,7 +749,7 @@ export function buildDoc(ctx) {
             if (num(t.latency) != null) lines.push(`Latency: ${num(t.latency)} ms`);
             if (t.obstructions) lines.push(`Obstructions: ${t.obstructions}.`);
             const notesKey = a ? `sl_tests.${a.id}.notes` : (tests._ ? 'sl_tests._.notes' : 'sl_notes');
-            const label = a ? [multiAnt ? `${i + 1}` : '', a.serial?.trim() || a.kit?.trim() || ''].filter(Boolean).join(' – ') : '';
+            const label = a ? [slAnts.length > 1 ? `${i + 1}` : '', a.serial?.trim() || a.kit?.trim() || ''].filter(Boolean).join(' – ') : '';
             add(`@3|Starlink${label ? ' ' + label : ''}`, [...lines.map((l) => P(l)), P(tx(notesKey, t.notes, 'Notas pruebas Starlink'))]);
         });
         const wanOf = (n) => { const wan = n ? n.sel('wan_port') : ''; return wan ? `${wan} configured${n.sel('ip_type') ? ` via ${n.sel('ip_type')}` : ''}${n.sel('wan_priority') ? `, ${n.sel('wan_priority')}` : ''}.` : ''; };
@@ -716,7 +775,7 @@ export function buildDoc(ctx) {
                 const lvl = num(r.level);
                 return [col('sat') || 'Satellite', col('band') && `${col('band')} band`, col('result'), lvl != null ? `${lvl}${col('unit') ? ` ${col('unit')}` : ''}` : '', col('notes')].filter(Boolean).join(' – ');
             });
-            return [cm.named ? P(x.name || 'Antenna', true) : null, KV([['Service provider', x.sel('cm_provider')], ['Transmit power', x.nv('cm_tx', 'dBm')]]),
+            return [cm.named ? (x.u.row && !x.u.general ? HEAD(antHead(x.u.row)) : HEAD(x.name || 'Antenna')) : null, KV([['Service provider', x.sel('cm_provider')], ['Transmit power', x.nv('cm_tx', 'dBm')]]),
                 P(sats.length ? 'Satellites tested:' : '', true), B(sats), P(x.txt('commissioning_notes'))];
         }));
         result = sel('final_status');
@@ -836,6 +895,9 @@ export function buildDoc(ctx) {
         timeText: [d.start_time, d.end_time].filter(Boolean).join(' – '),
         objective,
         equipment: isSurvey ? [] : equipmentRows('equipment'),
+        projectEquipment,
+        // v2.25: blanco, negro y grises por defecto; azul solo para clientes de gobierno
+        palette: d.gov === true ? 'original' : 'gris',
         network,
         sections,
         summary,

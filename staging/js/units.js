@@ -9,6 +9,7 @@
 //  Puro (sin pantalla): lo usan fields.js, english.js y las pruebas en Node.
 // =====================================================================
 import { photoElements } from './elements.js';
+import { unitMatches, filledValues } from './systems.js';
 
 /** Las antenas de las que cuelgan las opciones: [{ id, idx, el? }] (el = elemento con nombres, si es de «Equipos»). */
 export function antennaUnits(type, d = {}, source = 'equipment') {
@@ -49,4 +50,16 @@ export function unitData(f, d, values, u) {
 export const unitPath = (f, u, legacy, key) => (legacy ? key : `${f.key}.${u.id}.${key}`);
 
 /** ¿Hay algo escrito en esta antena? */
-export const unitFilled = (values) => Object.values(values || {}).some((v) => has(v) && v !== false && !(typeof v === 'object' && !Array.isArray(v) && !(v.values?.length || v.other)));
+export const unitFilled = filledValues;
+
+/**
+ * v2.25: las antenas de un campo «por antena». Con f.only ('starlink' | 'sat') solo las de ese tipo,
+ * más las que ya tienen algo escrito en este campo (nunca se esconde lo escrito). Sin ninguna: la tarjeta general.
+ */
+export function fieldUnits(type, d, f) {
+  const all = antennaUnits(type, d, f.units);
+  if (!f.only || f.units === 'surveyExtra' || all[0]?.general) return all;
+  const map = d[f.key] || {};
+  const us = all.filter((u) => unitMatches(f.only, u.row) || filledValues(map[u.id])).map((u, idx) => ({ ...u, idx }));
+  return us.length ? us : [{ id: '_', idx: 0, n: 1, general: true }];
+}

@@ -5,6 +5,8 @@
 //  - Para añadir una opción a una lista basta con añadir una línea { v, es }.
 // =====================================================================
 
+import { hasStarlinkSvc, hasSatSvc, unitMatches, filledValues, unitSystem, systemIn } from './systems.js';
+
 const o = (v, es) => ({ v, es });
 
 
@@ -313,21 +315,34 @@ const INST_FIELDS = [
   { key: 'cable_protection', type: 'chips', label: 'Protección del cable', options: OPT.protection, allowOther: true },
   { key: 'cable_notes', type: 'textarea', label: 'Recorrido del cable', translatable: true },
 ];
+// v2.25: «Equipment details». Cada campo dice para qué tipos de antena sale (sys); los «optional» solo si se añaden
+// con «+ Añadir campo» (se guardan en vs_more). Un campo con valor guardado siempre se ve (informes antiguos).
+const hasVal = (v) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length);
+const vsField = (sys, f) => ({ ...f, sys, showIf: (d) => hasVal(d[f.key]) || (d.vs_more ?? []).includes(f.key) || (!f.optional && systemIn(unitSystem(d), sys)) });
+const isVT = (d) => systemIn(unitSystem(d), ['VSAT', 'TVRO']);
+const instVT = (d) => isJob('installation')(d) && isVT(d);
 const VS_FIELDS = [
-  { key: 'vs_asset', type: 'select', label: 'Tipo de sistema', options: OPT.vsAsset, half: true, requiredIf: isJob('installation') },
-  { key: 'vs_location', type: 'text', label: 'Ubicación de la antena (ADE)', placeholder: 'Ej.: FWD STB, mástil principal, cubierta 12', half: true, requiredIf: isJob('installation') },
-  { key: 'vs_bde_location', type: 'text', label: 'Ubicación del BDE (rack)', placeholder: 'Ej.: BCC, deck 11 FWD STB', half: true, requiredIf: isJob('installation') },
-  { key: 'vs_ifl', type: 'select', label: 'IFL (cable entre ADE y BDE)', options: OPT.ifl, allowOther: true, half: true, requiredIf: isJob('installation') },
-  { key: 'vs_ifl_length', type: 'number', label: 'Longitud del IFL', unit: 'm', half: true },
-  { key: 'vs_feed', type: 'text', label: 'Feed / LNB', placeholder: 'Ej.: C + Ku, LNB de 5 puertos', half: true },
-  { key: 'vs_filter', type: 'text', label: 'Filtro', placeholder: 'Ej.: BN3006 A, rechazo de banda 5G', half: true },
-  { key: 'vs_gyro', type: 'select', label: 'Gyro', options: OPT.gyro, allowOther: true, half: true },
-  { key: 'vs_gps', type: 'select', label: 'GPS', options: OPT.gps, half: true },
-  { key: 'vs_ip', type: 'text', label: 'IP del ACU / módem', placeholder: '192.168.0.1', half: true },
-  { key: 'vs_mask', type: 'text', label: 'Máscara', half: true },
-  { key: 'vs_gateway', type: 'text', label: 'Puerta de enlace', half: true },
-  { key: 'vs_blockage', type: 'textarea', label: 'Zonas de bloqueo configuradas', translatable: true, placeholder: 'Ej.: 120°–150° (chimenea), 300°–320° (radar)' },
+  vsField([], { key: 'vs_asset', optional: true, type: 'select', label: 'Tipo de sistema', options: OPT.vsAsset, half: true }),
+  vsField('all', { key: 'vs_location', type: 'text', label: 'Ubicación de la antena (ADE)', labelFor: (d) => (isVT(d) ? 'Ubicación de la antena (ADE)' : 'Ubicación de la antena'),
+    placeholder: 'Ej.: FWD STB, mástil principal, cubierta 12', half: true, requiredIf: instVT }),
+  vsField('all', { key: 'vs_bde_location', type: 'text', label: 'Ubicación del BDE (rack)', labelFor: (d) => ({ Starlink: 'Ubicación del PCU', OneWeb: 'Ubicación del BDU (rack)' })[unitSystem(d)] || 'Ubicación del BDE (rack)',
+    placeholder: 'Ej.: BCC, deck 11 FWD STB', half: true, requiredIf: instVT }),
+  vsField(['VSAT', 'TVRO', 'OneWeb'], { key: 'vs_ifl', type: 'select', label: 'IFL / conversores / comentarios', labelFor: (d) => (isVT(d) ? 'IFL / conversores / comentarios' : 'IFL'),
+    options: OPT.ifl, allowOther: true, half: true, requiredIf: instVT }),
+  vsField([], { key: 'vs_ifl_length', optional: true, type: 'number', label: 'Longitud del IFL', unit: 'm', half: true }),
+  vsField(['VSAT'], { key: 'vs_buc', type: 'text', label: 'BUC', placeholder: 'Ej.: Norsat 4000 8 W', half: true }),
+  vsField(['VSAT', 'TVRO'], { key: 'vs_feed', type: 'text', label: 'Feed / LNB', labelFor: (d) => (unitSystem(d) === 'TVRO' ? 'Feed / filtro / LNB' : 'Feed / LNB'), placeholder: 'Ej.: C + Ku, LNB de 5 puertos', half: true }),
+  vsField([], { key: 'vs_filter', optional: true, type: 'text', label: 'Filtro', placeholder: 'Ej.: BN3006 A, rechazo de banda 5G', half: true }),
+  vsField(['VSAT'], { key: 'vs_ac', type: 'text', label: 'Aire acondicionado', placeholder: 'Ej.: aire del radomo, revisado', half: true }),
+  vsField(['VSAT', 'TVRO', 'OneWeb'], { key: 'vs_ip', type: 'text', label: 'ACU / dirección IP', labelFor: (d) => (unitSystem(d) === 'OneWeb' ? 'BDU (CNX) / IP' : 'ACU / dirección IP'), placeholder: 'Ej.: DAC-2202 / 192.168.0.1', half: true }),
+  vsField(['VSAT', 'TVRO'], { key: 'vs_gyro', type: 'select', label: 'Gyro', options: OPT.gyro, allowOther: true, half: true }),
+  vsField([], { key: 'vs_gps', optional: true, type: 'select', label: 'GPS', options: OPT.gps, half: true }),
+  vsField([], { key: 'vs_mask', optional: true, type: 'text', label: 'Máscara', half: true }),
+  vsField([], { key: 'vs_gateway', optional: true, type: 'text', label: 'Puerta de enlace', half: true }),
+  vsField([], { key: 'vs_blockage', optional: true, type: 'textarea', label: 'Zonas de bloqueo configuradas', translatable: true, placeholder: 'Ej.: 120°–150° (chimenea), 300°–320° (radar)' }),
+  vsField('all', { key: 'vs_comments', type: 'textarea', label: 'Comentarios', translatable: true, placeholder: 'Lo que no tenga su propio campo' }),
 ];
+VS_FIELDS.push({ key: 'vs_custom', type: 'customFields', label: 'Campos añadidos', moreKey: 'vs_more', pool: VS_FIELDS });
 /** Tipo de sistema (VSAT / TVRO) de la misma antena, para lo que solo aplica a VSAT. */
 export const unitAsset = (d) => String(d.vs_units?.[d.__unit]?.vs_asset ?? (d.__unitIdx === 0 && !d.vs_units?.[d.__unit] ? d.vs_asset : '') ?? '');
 const CM_FIELDS = [
@@ -353,9 +368,13 @@ const ROUTE_FIELDS = [
   { key: 'switch_needed', type: 'toggle', label: '¿Necesita switch intermedio?' },
   { key: 'route_notes', type: 'textarea', label: 'Notas del recorrido', translatable: true },
 ];
-/** Antenas de las que cuelgan los campos por antena (mismo orden que js/units.js). */
-const unitIds = (f, d) => (f.units === 'surveyExtra' ? (d.antennas_more ?? []).map((a) => a.id)
-  : ((ids) => (ids.length ? ids : ['_']))((d.equipment ?? []).filter((e) => e.kind === 'antenna').map((e) => e.id)));
+/** Antenas de las que cuelgan los campos por antena (mismo orden y filtro que fieldUnits en js/units.js). */
+const unitIds = (f, d) => {
+  if (f.units === 'surveyExtra') return (d.antennas_more ?? []).map((a) => a.id);
+  const ants = (d.equipment ?? []).filter((e) => e.kind === 'antenna');
+  const ids = (f.only && ants.length ? ants.filter((e) => unitMatches(f.only, e) || filledValues(d[f.key]?.[e.id])) : ants).map((e) => e.id);
+  return ids.length ? ids : ['_'];
+};
 
 // ---------------------------------------------------------------------
 // PASOS COMUNES
@@ -372,6 +391,8 @@ const serviceStep = (isSurvey) => ({
             help: 'Puedes cambiarla en cualquier momento: lo ya escrito se conserva.' },
         ]),
     { key: 'client', type: 'select', label: 'Cliente', options: OPT.clients, allowOther: true, required: true, half: true },
+    // v2.25: el PDF sale en blanco, negro y grises; en azul solo para clientes de gobierno
+    { key: 'gov', type: 'toggle', label: 'Cliente de gobierno (PDF en azul)', half: true, help: 'El PDF sale en blanco, negro y grises; en azul solo para clientes de gobierno.' },
     { key: 'contract', type: 'text', label: 'Contrato', placeholder: 'EST12345', half: true },
     { key: 'site_code', type: 'text', label: 'Código del sitio', placeholder: 'FR01473_00', half: true },
     { key: 'site_name', type: 'text', label: 'Nombre del sitio', placeholder: 'Arianeo', required: true, half: true },
@@ -607,11 +628,11 @@ export const INSTALLATION = {
       title: 'Red',
       fields: [
         // v2.22: la red de cada antena Starlink
-        { key: 'net_units', type: 'perAntenna', label: 'Red de cada antena', legacy: NET_FIELDS.map((f) => f.key), fields: NET_FIELDS },
+        { key: 'net_units', type: 'perAntenna', only: 'starlink', label: 'Red de cada antena', legacy: NET_FIELDS.map((f) => f.key), fields: NET_FIELDS },
         { key: 'cellular', type: 'select', label: 'Backup celular', options: OPT.cellular, half: true },
         { key: 'network_notes', type: 'textarea', label: 'Notas de red', translatable: true },
       ],
-    }, (d) => isStarlink(d) && isJob('installation', 'maintenance')(d)),
+    }, (d) => hasStarlinkSvc(d) && isJob('installation', 'maintenance')(d)),
     gate({
       id: 'install',
       title: 'Instalación',
@@ -620,28 +641,28 @@ export const INSTALLATION = {
         // v2.22: montaje y cable de cada antena
         { key: 'inst_units', type: 'perAntenna', label: 'Montaje y cable de cada antena', legacy: INST_FIELDS.map((f) => f.key), fields: INST_FIELDS },
         { key: 'rack_location', type: 'text', label: 'Ubicación del rack', translatable: true },
-        { key: 'connections', type: 'chips', label: 'Conexiones realizadas', options: OPT.connections, allowOther: true, showIf: isStarlink },
+        { key: 'connections', type: 'chips', label: 'Conexiones realizadas', options: OPT.connections, allowOther: true, showIf: hasStarlinkSvc },
         { key: 'power', type: 'chips', label: 'Alimentación', options: OPT.power, allowOther: true },
         { key: 'rack_notes', type: 'textarea', label: 'Notas del rack', translatable: true },
       ],
     }, isJob('installation')),
     gate({
       id: 'vsat',
-      title: 'Sistema VSAT / TVRO',
+      title: 'Detalles de los equipos',
       fields: [
-        { key: 'info_vsat', type: 'info', label: 'Una tarjeta por cada antena de «Equipos», con todas sus opciones. El ACU, el módem o receptor, el BUC y el LNB se añaden con su nº de serie en «Equipos» → «Accesorios y dispositivos usados».' },
+        { key: 'info_vsat', type: 'info', label: 'Una tarjeta por cada antena de «Equipos», con los campos de su tipo. El fabricante, el modelo y el nº de serie se escriben en «Equipos». Si falta un campo, añádelo con «+ Añadir campo».' },
         // v2.22: el sistema de cada antena VSAT / TVRO
-        { key: 'vs_units', type: 'perAntenna', label: 'Sistema de cada antena', legacy: VS_FIELDS.map((f) => f.key), fields: VS_FIELDS },
+        { key: 'vs_units', type: 'perAntenna', label: 'Detalles de cada antena', legacy: VS_FIELDS.map((f) => f.key), fields: VS_FIELDS },
       ],
-    }, (d) => !isStarlink(d) && isJob('installation', 'maintenance')(d)),
+    }, isJob('installation', 'maintenance')),
     gate({
       id: 'commissioning',
       title: 'Puesta en marcha',
       fields: [
         // v2.22: la puesta en marcha de cada antena
-        { key: 'cm_units', type: 'perAntenna', label: 'Puesta en marcha de cada antena', legacy: CM_FIELDS.map((f) => f.key), fields: CM_FIELDS },
+        { key: 'cm_units', type: 'perAntenna', only: 'sat', label: 'Puesta en marcha de cada antena', legacy: CM_FIELDS.map((f) => f.key), fields: CM_FIELDS },
       ],
-    }, (d) => !isStarlink(d) && isJob('installation', 'maintenance')(d)),
+    }, (d) => hasSatSvc(d) && isJob('installation', 'maintenance')(d)),
     gate({
       id: 'tests',
       title: 'Pruebas',
@@ -650,7 +671,7 @@ export const INSTALLATION = {
         { key: 'pp_tests', type: 'chips', label: 'Pruebas Peplink realizadas (marca SOLO lo comprobado)', options: OPT.peplinkTests, allowOther: true },
         { key: 'pp_notes', type: 'textarea', label: 'Notas Peplink', translatable: true },
       ],
-    }, (d) => isStarlink(d) && isJob('installation', 'maintenance')(d)),
+    }, (d) => hasStarlinkSvc(d) && isJob('installation', 'maintenance')(d)),
     {
       id: 'result',
       title: 'Resultado',
