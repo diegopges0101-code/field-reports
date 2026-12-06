@@ -11,7 +11,8 @@ import { OPT } from './templates.js';
 export const LANGS = {
   en: { name: 'English', short: 'EN', locale: 'en-GB', speech: 'en-US' },
   es: { name: 'Español', short: 'ES', locale: 'es-ES', speech: 'es-ES' },
-  pt: { name: 'Português', short: 'PT', locale: 'pt-PT', speech: /^pt-BR/i.test(globalThis.navigator?.language || '') ? 'pt-BR' : 'pt-PT' },
+  // v2.28: portugués de Brasil (la mayoría de quienes lo usan son brasileños), también el dictado
+  pt: { name: 'Português (Brasil)', short: 'PT', locale: 'pt-BR', speech: 'pt-BR' },
 };
 const COL = { en: 1, pt: 2 };
 

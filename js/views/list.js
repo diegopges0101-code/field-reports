@@ -19,7 +19,7 @@ const NOT_COPIED = ['site_code', 'site_name', 'contract', 'gps', 'address', 'pos
   'ip', 'mask', 'gateway', 'dns', 'sl_status', 'sl_obstructions', 'sl_down', 'sl_up', 'sl_latency', 'sl_notes',
   'pp_tests', 'pp_notes', 'final_status', 'pending', 'issues', 'final_notes', 'feasibility', 'conditions', 'conclusion',
   'sky_view', 'sl_tests', 'antenna_notes', 'route_notes', 'access_notes', 'destination_notes', 'onsite_notes', 'onsite_equipment',
-  'existing', 'existing_notes', 'cutover', 'left_on_site', 'left_items', 'left_storage', 'left_received_by', 'left_checks', 'left_notes',
+  'existing', 'existing_notes', 'cutover', 'left_on_site', 'left_items', 'left_storage', 'left_received_by', 'left_checks', 'left_notes', 'left_eq',
   // v2.13: diario, notas internas y textos propios de cada intervención
   'log', 'internal_notes', 'mt_reason', 'mt_diagnosis', 'mt_actions', 'commissioning_notes', 'dm_reason', 'dm_dest', 'dm_dest_other', 'dm_site',
   // v2.15: propios de cada sitio o intervención (contactos y datos de red incluidos)
