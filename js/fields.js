@@ -3,6 +3,7 @@ import { icon } from './svg.js';
 import { h, uid, toast, confirmBox, confirmDelete, modal } from './ui.js';
 import { normVal, sameVal, customOf, customPatch, oneValue, bandsOf, bandPatch, addUnique } from './multi.js';
 import { photosField } from './photos.js';
+import { photosBehind } from './photo-gate.js';
 import { OPT } from './templates.js';
 import { hasSatSvc, antennaSystem } from './systems.js';
 import { photoElements, elementName, PHOTO_EQUIPMENT, PHOTO_SERIAL, versionGte } from './elements.js';
@@ -53,10 +54,22 @@ export function renderField(f, ctx) {
       return wrap(h('input', { type: f.type, value: v ?? '', disabled: ro, onchange: (e) => set(e.target.value) }));
     case 'gps':
       return wrap(gpsInput(v ?? '', (val) => set(val), ro, ctx));
-    case 'toggle':
+    case 'toggle': {
+      // v2.28.1: si al apagarlo se dejan de ver fotos de su sección, se pregunta: sí → se borran y se apaga; no → todo se queda
+      const toggle = async (next) => {
+        if (f.gatesPhotos && ctx.report) {
+          const gone = photosBehind(f, v, next, await listPhotos(ctx.report.id, { cachedFirst: true }));
+          if (gone.length && !(await confirmDelete(dc({ field: f.gatesLabel || f.label, value: null,
+            dependents: [`${gone.length} foto(s) de esta sección`],
+            consequence: 'las fotos se borrarán de este informe y de la nube al sincronizar. Si cancelas, se mantienen y el interruptor sigue en «Sí».' })))) return;
+          for (const p of gone) await deletePhoto(p);
+        }
+        set(next, true);
+      };
       return wrap(h('div', { class: 'seg' },
-        h('button', { type: 'button', class: v === true ? 'on' : '', disabled: ro, onclick: () => set(v === true ? null : true, true) }, 'Sí'),
-        h('button', { type: 'button', class: v === false ? 'on' : '', disabled: ro, onclick: () => set(v === false ? null : false, true) }, 'No')));
+        h('button', { type: 'button', class: v === true ? 'on' : '', disabled: ro, onclick: () => toggle(v === true ? null : true) }, 'Sí'),
+        h('button', { type: 'button', class: v === false ? 'on' : '', disabled: ro, onclick: () => toggle(v === false ? null : false) }, 'No')));
+    }
     case 'select':
       return wrap(optionSelect(f.options || [], v ?? '', f.allowOther, ctx.data[`${f.key}_other`] ?? '', ro,
         (val) => set(val, true), (other) => ctx.set(`${f.key}_other`, other, false), f.noEmpty));

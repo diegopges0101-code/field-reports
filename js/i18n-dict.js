@@ -785,6 +785,8 @@ export const DICT = [
   // v2.28: equipos dejados en el sitio (informes de instalación)
   ['¿Dejas equipos en el sitio?', 'Are you leaving equipment on site?', 'Você está deixando equipamentos no local?'],
   ['Fotos de dónde se dejan los equipos', 'Photos of where the equipment is left', 'Fotos de onde os equipamentos ficam'],
+  ['{0} foto(s) de esta sección', '{0} photo(s) in this section', '{0} foto(s) desta seção'],
+  ['las fotos se borrarán de este informe y de la nube al sincronizar. Si cancelas, se mantienen y el interruptor sigue en «Sí».', 'the photos will be deleted from this report and from the cloud when syncing. If you cancel, they are kept and the switch stays on «Yes».', 'as fotos serão apagadas deste relatório e da nuvem ao sincronizar. Se cancelar, elas são mantidas e o interruptor continua em «Sim».'],
   ['Escribe en el pie de cada foto dónde queda (p. ej. cuarto técnico, planta -1). Si es un equipo concreto, elígelo en su selector.', 'Write under each photo where it is left (e.g. technical room, floor -1). If it is a specific piece of equipment, choose it in its selector.', 'Escreva na legenda de cada foto onde ele fica (ex.: sala técnica, andar -1). Se for um equipamento específico, escolha-o no seletor.'],
   ['Equipos del cliente o de una instalación anterior que se pueden aprovechar', 'Client equipment or equipment from a previous installation that can be reused', 'Equipamentos do cliente ou de uma instalação anterior que podem ser aproveitados'],
   ['Ej. Hughes HT2000, Starlink V4…', 'E.g. Hughes HT2000, Starlink V4…', 'Ex. Hughes HT2000, Starlink V4…'],
