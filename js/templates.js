@@ -331,8 +331,10 @@ const VS_FIELDS = [
     options: OPT.ifl, allowOther: true, half: true, requiredIf: instVT }),
   vsField([], { key: 'vs_ifl_length', optional: true, type: 'number', label: 'Longitud del IFL', unit: 'm', half: true }),
   vsField(['VSAT'], { key: 'vs_buc', type: 'text', label: 'BUC', placeholder: 'Ej.: Norsat 4000 8 W', half: true }),
-  vsField(['VSAT', 'TVRO'], { key: 'vs_feed', type: 'text', label: 'Feed / LNB', labelFor: (d) => (unitSystem(d) === 'TVRO' ? 'Feed / filtro / LNB' : 'Feed / LNB'), placeholder: 'Ej.: C + Ku, LNB de 5 puertos', half: true }),
-  vsField([], { key: 'vs_filter', optional: true, type: 'text', label: 'Filtro', placeholder: 'Ej.: BN3006 A, rechazo de banda 5G', half: true }),
+  // v2.29: feed, filtro y LNB por separado (antes un solo campo «Feed / filtro / LNB»; lo ya escrito se queda en «Feed»)
+  vsField(['VSAT', 'TVRO'], { key: 'vs_feed', type: 'text', label: 'Feed', placeholder: 'Ej.: C + Ku, polarización circular', half: true }),
+  vsField(['TVRO'], { key: 'vs_filter', type: 'text', label: 'Filtro', placeholder: 'Ej.: BN3006 A, rechazo de banda 5G', half: true }),
+  vsField(['VSAT', 'TVRO'], { key: 'vs_lnb', type: 'text', label: 'LNB', placeholder: 'Ej.: Norsat 8515, LNB de 5 puertos', half: true }),
   vsField(['VSAT'], { key: 'vs_ac', type: 'text', label: 'Aire acondicionado', placeholder: 'Ej.: aire del radomo, revisado', half: true }),
   vsField(['VSAT', 'TVRO', 'OneWeb'], { key: 'vs_ip', type: 'text', label: 'ACU / dirección IP', labelFor: (d) => (unitSystem(d) === 'OneWeb' ? 'BDU (CNX) / IP' : 'ACU / dirección IP'), placeholder: 'Ej.: DAC-2202 / 192.168.0.1', half: true }),
   vsField(['VSAT', 'TVRO'], { key: 'vs_gyro', type: 'select', label: 'Gyro', options: OPT.gyro, allowOther: true, half: true }),

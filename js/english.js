@@ -682,7 +682,7 @@ export function buildDoc(ctx) {
                 [vt ? 'Antenna (ADE) location' : 'Antenna location', x.plain('vs_location')],
                 [({ Starlink: 'PCU location', OneWeb: 'BDU location (rack)' })[sy] || 'BDE location (rack)', x.plain('vs_bde_location')],
                 [vt ? 'IFL / Converters / Comments' : 'IFL', x.sel('vs_ifl')], ['BUC', x.plain('vs_buc')],
-                [sy === 'TVRO' ? 'Feed / Filter / LNB' : 'Feed / LNB', x.plain('vs_feed')], ['Filter', x.plain('vs_filter')], ['Air conditioner', x.plain('vs_ac')],
+                ['Feed', x.plain('vs_feed')], ['Filter', x.plain('vs_filter')], ['LNB', x.plain('vs_lnb')], ['Air conditioner', x.plain('vs_ac')],
                 [sy === 'OneWeb' ? 'BDU (CNX) / IP' : 'ACU / IP address', x.plain('vs_ip')], ['Gyro', x.sel('vs_gyro')], ['GPS', x.sel('vs_gps')],
                 ['Mask', x.plain('vs_mask')], ['Gateway', x.plain('vs_gateway')], ['IFL length', x.nv('vs_ifl_length', 'm')], ['System type', x.sel('vs_asset')],
                 ['Comments', x.txt('vs_comments')], ['Blockage zones', x.txt('vs_blockage')], ...x.custom('vs_custom')];
