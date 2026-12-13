@@ -4,6 +4,7 @@
 // =====================================================================
 import { dataUrlToBytes } from './ui.js';
 import { photoSectionTitle, titleSize } from './photo-sections.js';
+import { flowColumns } from './pdf-flow.js';
 import { parseMarks } from './marks.js';
 
 const W = 960, H = 540;
@@ -214,8 +215,10 @@ export async function buildPdf(model, opts) {
   }
 
   // ---------- 3. Contenido en dos columnas ----------
-  const items = [];
+  // v2.31: los elementos se agrupan por sección (título y lo de debajo) para que ninguna pase de una hoja a otra
+  const secs = [];
   for (const s of model.sections) {
+    const items = [];
     items.push({ kind: 'title', lines: wrapRuns([{ text: s.title, bold: true }], COL_W, fonts, 10.5) });
     for (const b of s.blocks) {
       // v2.13: en la versión interna, un subtítulo en negrita (p. ej. el día del diario) no se queda solo al pie de una columna
@@ -238,11 +241,15 @@ export async function buildPdf(model, opts) {
       }
     }
     items.push({ kind: 'gap' });
+    secs.push({ title: s.title, items });
   }
   if (model.summary.length) {
-    items.push({ kind: 'title', lines: wrapRuns([{ text: `${model.kind === 'survey' ? model.sections.length + 1 + '. ' : ''}Technical summary`, bold: true }], COL_W, fonts, 10.5) });
+    const items = [];
+    const sumTitle = `${model.kind === 'survey' ? model.sections.length + 1 + '. ' : ''}Technical summary`;
+    items.push({ kind: 'title', lines: wrapRuns([{ text: sumTitle, bold: true }], COL_W, fonts, 10.5) });
     items.push({ kind: 'thead' });
     model.summary.forEach(([k, v]) => items.push({ kind: 'trow', k: wrapRuns([{ text: k }], 140, fonts, 9), v: wrapRuns([{ text: v }], COL_W - 165, fonts, 9) }));
+    secs.push({ title: sumTitle, items });
   }
   function heightOf(it) {
     switch (it.kind) {
@@ -258,44 +265,10 @@ export async function buildPdf(model, opts) {
     }
     return 0;
   }
-  // Paginación exacta
-  const contentPages = [];
-  let cols = [[]], used = 0;
-  const nextCol = () => { if (cols.length === 2) { contentPages.push(cols); cols = [[]]; } else cols.push([]); used = 0; };
-  items.forEach((it, i) => {
-    let hgt = heightOf(it);
-    // un párrafo que no cabe se reparte: primero el hueco que queda, luego columnas nuevas
-    if (it.kind === 'p' && used + hgt > BOTTOM - TOP && it.lines.length > 3) {
-      let lines = it.lines;
-      while (lines.length) {
-        let fit = Math.floor((BOTTOM - TOP - used - 6) / LH);
-        if (fit < 3) { nextCol(); fit = Math.floor((BOTTOM - TOP - 6) / LH); }
-        const part = { kind: 'p', lines: lines.slice(0, fit) };
-        cols[cols.length - 1].push(part); used += heightOf(part);
-        lines = lines.slice(fit);
-      }
-      return;
-    }
-    let need = hgt;
-    // un título nunca se queda solo al final de una columna (va con al menos 3 líneas de lo siguiente)
-    if (it.keep && items[i + 1]) need += Math.min(heightOf(items[i + 1]), 3 * LH + 6);
-    // v2.25: el título de una antena se queda con sus primeras 4 líneas (no solo al pie de una columna)
-    if (it.kind === 'head') for (let k = i + 1; k < items.length && k <= i + 4 && ['kv', 'p', 'bullet'].includes(items[k].kind); k++) need += heightOf(items[k]);
-    else if (it.kind === 'title' || it.kind === 'thead') need += Math.min(heightOf(items[i + 1] || { kind: 'gap' }), 3 * LH + 6) + (it.kind === 'title' && items[i + 1]?.kind === 'thead' ? heightOf(items[i + 2] || {}) : 0);
-    // la tabla resumen se mantiene entera si cabe en una columna
-    if (it.kind === 'title' && items[i + 1]?.kind === 'thead') {
-      let tot = hgt;
-      for (let k = i + 1; k < items.length && (items[k].kind === 'thead' || items[k].kind === 'trow'); k++) tot += heightOf(items[k]);
-      if (tot <= BOTTOM - TOP) need = tot;
-    }
-    if (it.kind === 'gap' && used === 0) return;
-    if (used > 0 && used + need > BOTTOM - TOP) {
-      nextCol();
-      if (it.kind === 'trow') cols[cols.length - 1].push({ kind: 'thead' }), used += 20; // repite cabecera de tabla
-    }
-    cols[cols.length - 1].push(it); used += hgt;
-  });
-  if (cols.some((c) => c.length)) contentPages.push(cols);
+  // v2.31: reparto en columnas sección a sección; ninguna pasa de una hoja a otra (pdf-flow.js)
+  const contentPages = flowColumns(secs, { colH: BOTTOM - TOP, lh: LH, heightOf,
+    continued: (t) => ({ kind: 'title', lines: wrapRuns([{ text: `${t} (continued)`, bold: true }], COL_W, fonts, 10.5) }) });
+  opts.onLayout?.(contentPages);
 
   const bigTitle = model.bigTitle || (model.kind === 'survey' ? 'SURVEY DETAILS' : 'INSTALLATION DETAILS');
   for (const pc of contentPages) {
