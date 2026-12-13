@@ -989,6 +989,21 @@ details.el-group .el-sub { font-weight: 400; }
 /* Los botones de las fotos de un equipo («Foto del equipo», «Foto del nº de serie») nunca se salen */
 .eq-photos .btn { min-width: 0; white-space: normal; text-align: center; line-height: 1.2; }
 
+/* v2.32: «Seleccionar» varias fotos de un apartado (como la galería del móvil) */
+.ph-selrow { margin: 0 0 8px; }
+.ph-selbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.ph-selbar strong { flex: 1 1 auto; }
+.ph-selfoot:empty { display: none; }
+.ph-selfoot { margin-top: 8px; }
+.photos img, .photos .ph-empty { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
+.photos.selecting, .photos.compact.selecting { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.photos.selecting .photo.ph-sel { display: block; position: relative; padding: 0; margin: 0; border: 3px solid transparent; border-radius: 10px; background: none; box-shadow: none; cursor: pointer; font: inherit; }
+.photos.selecting .photo.ph-sel > img, .photos.selecting .photo.ph-sel > .ph-empty { aspect-ratio: 1 / 1; width: 100%; border-radius: 7px; }
+.photos.selecting .photo.ph-sel.on { border-color: var(--blue2); }
+.photos.selecting .photo.ph-sel.on > img { opacity: .8; }
+.ph-check { position: absolute; top: 5px; right: 5px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--blue2); color: #fff; box-shadow: 0 0 0 2px #fff; }
+
 /* Accesorios y dispositivos: el tipo ocupa lo que necesite; en pantallas estrechas, marca/modelo/S/N a todo el ancho */
 .part-head { flex-wrap: wrap; }
 .part-head .part-type, .part.mat .part-head .part-type { max-width: none; flex: 1 1 170px; min-width: 0; }

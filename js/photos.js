@@ -7,6 +7,7 @@ import { PHOTO_EQUIPMENT, PHOTO_SERIAL, STAGES, elementPhotoRank, elementName } 
 import { tr } from './i18n.js';
 import { thumbFor } from './annot.js';
 import { openAssistant, aiEnabled } from './ai.js';
+import { toggleSel, allSel, deleteSummary, deleteConsequence } from './photo-select.js';
 
 // El editor de fotos se carga al abrirlo: si no llega (sin conexión durante una actualización a medias), solo falla
 // abrir el editor, no la app. El reintento lo pide con otra URL porque el navegador recuerda la carga fallida de cada URL.
@@ -47,12 +48,18 @@ export function photosField(report, category, ro, dc = () => ({}), opts = {}) {
 
   function draw() {
     grid.innerHTML = '';
+    if (sel && !photos.length) sel = null; // no queda ninguna: se sale del modo
+    grid.classList.toggle('selecting', !!sel);
+    drawSel();
     if (!photos.length) grid.appendChild(h('div', { class: 'muted', style: { gridColumn: '1 / -1' } }, 'Sin fotos todavía.'));
+    if (sel) { photos.forEach((p) => grid.appendChild(selCard(p))); return; }
     photos.forEach((p, i) => {
       const img = h('img', { alt: '', loading: 'lazy', onclick: () => (!ro ? edit(p) : null) });
       thumbFor(p).then((src) => { img.src = src || ''; });
+      const pic = p.dataUrl || p.thumbData ? img : h('div', { class: 'ph-empty' }, icon('cloud', { size: 26 }));
+      if (!ro) longPress(pic, p);
       grid.appendChild(h('div', { class: 'photo', 'data-id': p.id },
-        p.dataUrl || p.thumbData ? img : h('div', { class: 'ph-empty' }, icon('cloud', { size: 26 })),
+        pic,
         // v2.18.1: las etiquetas juntas en una fila que salta de línea si no caben
         h('div', { class: 'ph-badges' },
           !p.uploaded || p.pendingMeta ? h('span', { class: 'badge warn tiny ph-pending' }, 'Por subir') : null,
@@ -67,6 +74,67 @@ export function photosField(report, category, ro, dc = () => ({}), opts = {}) {
           h('button', { type: 'button', class: 'btn small danger', title: 'Borrar', 'aria-label': 'Borrar', onclick: () => remove(p) }, icon('trash', { size: 17 })),
           h('button', { type: 'button', class: 'btn small', title: 'Mover a la derecha', 'aria-label': 'Mover a la derecha', onclick: () => move(i, 1) }, '▶'))));
     });
+  }
+
+  // v2.32: modo «Seleccionar» (como la galería del móvil): fotos en pequeño, tocar marca o desmarca, borrar las marcadas
+  let sel = null; // null fuera del modo; dentro, los id marcados
+  let skipClick = false; // la pulsación larga entró en el modo: el toque que la termina no hace nada más
+  const selHead = h('div'), selFoot = h('div', { class: 'ph-selfoot' });
+  grid.addEventListener('pointerdown', () => { skipClick = false; }, true);
+  grid.addEventListener('click', (e) => { if (skipClick) { skipClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
+
+  function drawSel() {
+    selHead.innerHTML = ''; selFoot.innerHTML = '';
+    if (ro) return;
+    if (!sel) {
+      if (photos.length) selHead.appendChild(h('div', { class: 'ph-selrow' }, h('button', { type: 'button', class: 'btn small', onclick: () => { sel = new Set(); draw(); } }, 'Seleccionar')));
+      return;
+    }
+    const s = deleteSummary(photos, sel); // cuenta solo las que se ven: una que ya no está no suma
+    selHead.appendChild(h('div', { class: 'ph-selbar' },
+      h('strong', {}, `${s.count} seleccionada(s)`),
+      h('button', { type: 'button', class: 'btn small', onclick: () => { sel = allSel(photos); draw(); } }, 'Todas'),
+      h('button', { type: 'button', class: 'btn small', onclick: () => { sel = null; draw(); } }, 'Cancelar')));
+    selFoot.appendChild(h('button', { type: 'button', class: 'btn danger', disabled: !s.count, onclick: removeSel }, icon('trash', { size: 17 }), `Eliminar ${s.count} foto(s)`));
+  }
+  function selCard(p) {
+    const pic = p.dataUrl || p.thumbData ? h('img', { alt: '', loading: 'lazy', draggable: 'false' }) : h('div', { class: 'ph-empty' }, icon('cloud', { size: 22 }));
+    if (pic.tagName === 'IMG') thumbFor(p).then((src) => { pic.src = src || ''; });
+    const card = h('button', { type: 'button', class: 'photo ph-sel', 'data-id': p.id, 'aria-label': `Foto ${photos.indexOf(p) + 1}`,
+      oncontextmenu: (e) => e.preventDefault(),
+      onclick: () => { sel = toggleSel(sel, p.id); mark(); drawSel(); } }, pic);
+    // se marca sin volver a dibujar la cuadrícula (las miniaturas no parpadean)
+    const mark = () => {
+      const on = sel.has(p.id);
+      card.classList.toggle('on', on); card.setAttribute('aria-pressed', String(on));
+      card.querySelector('.ph-check')?.remove();
+      if (on) card.appendChild(h('span', { class: 'ph-check', 'aria-hidden': 'true' }, icon('check', { size: 16 })));
+    };
+    mark();
+    return card;
+  }
+  /** Mantener pulsada una foto (500 ms sin moverse más de 10 px) entra en el modo con ella marcada. */
+  function longPress(el, p) {
+    let t = null, x0 = 0, y0 = 0;
+    const stop = () => { clearTimeout(t); t = null; };
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button > 0) return;
+      x0 = e.clientX; y0 = e.clientY; stop();
+      t = setTimeout(() => { t = null; skipClick = true; sel = new Set([p.id]); draw(); }, 500);
+    });
+    el.addEventListener('pointermove', (e) => { if (t && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) stop(); });
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(ev, stop);
+    el.addEventListener('contextmenu', (e) => e.preventDefault()); // sin el menú del sistema de la imagen
+  }
+  async function removeSel() {
+    const s = deleteSummary(photos, sel);
+    if (!s.count) return;
+    if (!(await confirmDelete({ ...dc(), equipment: null, value: `${s.count} foto(s)`,
+      dependents: s.marks ? [`${s.marks} marca(s) dibujada(s) sobre las fotos`] : [],
+      consequence: deleteConsequence(s) }))) return; // al cancelar se sigue en el modo, con lo marcado
+    for (const p of s.photos) await deletePhoto(p); // igual que una a una
+    const gone = new Set(s.photos.map((p) => p.id));
+    photos = photos.filter((x) => !gone.has(x.id)); sel = null; draw();
   }
 
   // Equipo al que pertenece la foto (las de «Equipo» y «Nº de serie» no pueden quedarse sin equipo)
@@ -194,7 +262,7 @@ export function photosField(report, category, ro, dc = () => ({}), opts = {}) {
       .concat(h('button', { type: 'button', class: `btn${opts.compact ? ' small' : ''}`, title: 'Galería', 'aria-label': 'Galería', onclick: () => { pickCat = opts.add[0].category; fileInput.click(); } }, icon('image', { size: opts.compact ? 16 : 20 }), opts.compact ? '' : 'Galería'))
     : [h('button', { type: 'button', class: 'btn primary', onclick: () => { pickCat = category; camInput.click(); } }, icon('camera'), 'Hacer foto'),
       h('button', { type: 'button', class: 'btn', onclick: () => { pickCat = category; fileInput.click(); } }, icon('image'), 'Galería')];
-  return h('div', {}, grid,
+  return h('div', {}, selHead, grid, selFoot,
     ro ? null : h('div', { class: 'row wrap mt' }, buttons),
     fileInput, camInput, status);
 }
