@@ -1220,3 +1220,7 @@ details.el-group .el-sub { font-weight: 400; }
 /* v2.27: filtro por persona */
 .prow.pick { cursor: pointer; border-radius: 8px; }
 .prow.pick.on { background: var(--light); outline: 2px solid var(--blue2); }
+
+/* v2.30: título del PDF de un apartado de fotos */
+.ph-title { margin: 2px 0 8px; }
+.ph-title .btn { margin-left: 8px; }

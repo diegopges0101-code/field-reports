@@ -1,4 +1,5 @@
 import { TEMPLATES, allFields, docTitle, jobType, modality, JOB_TYPES } from './templates.js';
+import { PHOTO_ORDER, photoSectionTitle, customTitle } from './photo-sections.js';
 import { photoElements, elementPhotoRank, PHOTO_SERIAL, STAGES } from './elements.js';
 import { LOG_KIND, logPeople, logTotals, sortedLog, entryHasContent, hoursOf, fmtHours, entryAuthor } from './worklog.js';
 import { oneValue, bandText } from './multi.js';
@@ -111,6 +112,8 @@ export function getTranslatables(r, photos) {
             if (k === '_' || a) push(`sl_tests.${k}.notes`, `Notas pruebas Starlink ${a?.serial || a?.kit || ''}`.trim(), tests[k]?.notes);
         });
     }
+    // v2.30: el título que un informe pone a un apartado de fotos
+    Object.entries(d.photo_titles ?? {}).forEach(([cat, text]) => push(`photo_title.${cat}`, `Título de las fotos (${cat})`, text));
     photos.forEach((p, i) => {
         push(`photo.${p.id}`, `Foto ${i + 1} (${p.category})`, p.caption);
         (p.annots ?? []).forEach((a) => push(`photo.${p.id}.a.${a.id}`, `Foto ${i + 1} – texto en la imagen`, a.text));
@@ -128,7 +131,6 @@ export function trState(english, item) {
         return 'outdated';
     return e.status === 'edited' ? 'edited' : 'ok';
 }
-const PHOTO_ORDER = ['EXISTING', 'EXTERIOR', 'INTERIOR', 'SKY VIEW', 'MATERIAL LEFT ON SITE', 'SPEED TESTS'];
 // Acciones sobre equipos existentes que implican retirarlos
 const REMOVED = ['To be replaced', 'To be replaced – existing mount reused', 'To be replaced – existing mount and cable reused', 'To be removed (no replacement)'];
 const UNIT_EN = { kit: ['kit', 'kits'], box: ['box', 'boxes'], roll: ['roll', 'rolls'] };
@@ -903,7 +905,12 @@ export function buildDoc(ctx) {
         summary,
         photoGroups: [...groups.entries()].sort((a, b) => { const [x0, x1] = groupOrder(a), [y0, y1] = groupOrder(b); return x0 - y0 || x1 - y1; })
             .map(([key, ph]) => {
-                if (!key.startsWith('eq:')) return { category: key, photos: ph.map(({ rank, ...x }) => x) };
+                // v2.30: título según el tipo de trabajo, o el que le puso el informe (traducido como un pie de foto)
+                if (!key.startsWith('eq:')) {
+                    const own = tx(`photo_title.${key}`, d.photo_titles?.[key], `título de fotos (${key})`);
+                    const title = own ? customTitle(own) : photoSectionTitle(key, { job: isSurvey ? '' : jobType(d), modality: isSurvey ? '' : modality(d), survey: isSurvey });
+                    return { category: key, title, photos: ph.map(({ rank, ...x }) => x) };
+                }
                 const el = elements[elIndex.get(key.slice(3))];
                 // dentro de un equipo: primero la foto del equipo, luego la del nº de serie, luego el resto (orden estable)
                 return { category: 'EQUIPMENT', element: { head: el.enHead, sub: el.enSub }, photos: ph.map((x, i) => ({ x, i })).sort((a, b) => a.x.rank - b.x.rank || a.i - b.i).map(({ x: { rank, ...x } }) => x) };

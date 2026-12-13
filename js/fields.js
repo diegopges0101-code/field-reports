@@ -4,7 +4,8 @@ import { h, uid, toast, confirmBox, confirmDelete, modal } from './ui.js';
 import { normVal, sameVal, customOf, customPatch, oneValue, bandsOf, bandPatch, addUnique } from './multi.js';
 import { photosField } from './photos.js';
 import { photosBehind } from './photo-gate.js';
-import { OPT } from './templates.js';
+import { OPT, jobType, modality } from './templates.js';
+import { photoSectionTitle } from './photo-sections.js';
 import { hasSatSvc, antennaSystem } from './systems.js';
 import { photoElements, elementName, PHOTO_EQUIPMENT, PHOTO_SERIAL, versionGte } from './elements.js';
 import { listPhotos, deletePhoto, updatePhoto, photoLinksOnServer, state } from './store.js';
@@ -105,7 +106,7 @@ export function renderField(f, ctx) {
     case 'materialList':
       return wrap(materialList(ctx.catalog, v || [], f.mode, ro, (val, re) => set(val, re), dc));
     case 'photos':
-      return wrap(photosField(ctx.report, f.photoCategory, ro, dc, photoOpts(ctx)));
+      return wrap(f.pdfTitle ? photoTitleLine(f, ctx, ro) : null, photosField(ctx.report, f.photoCategory, ro, dc, photoOpts(ctx)));
     case 'photoElements':
       return wrap(photoElementsField(ctx, ro, dc));
     case 'repeat':
@@ -984,6 +985,37 @@ function workLog(ctx, rows0, roAll, onChange0, dc = () => ({})) {
     roAll ? null : h('div', { class: 'chips' },
       h('button', { type: 'button', class: 'chip add', onclick: () => addDay(false) }, '+ Añadir día'),
       rows.some(entryHasContent) ? h('button', { type: 'button', class: 'chip add', onclick: () => addDay(true) }, '+ Día siguiente con las mismas horas') : null));
+}
+
+// v2.30: «En el PDF: <título>» debajo de un apartado de fotos, con «Cambiar» para poner otro título solo en este informe
+// (se guarda en data.photo_titles por categoría y se traduce en «Revisar inglés», como un pie de foto).
+function photoTitleLine(f, ctx, ro) {
+  const cat = f.photoCategory;
+  const box = h('div', { class: 'ph-title small' });
+  const own = () => String(ctx.data.photo_titles?.[cat] ?? '').trim();
+  const save = (text) => {
+    const all = { ...(ctx.data.photo_titles || {}) };
+    if (text) all[cat] = text; else delete all[cat];
+    ctx.set('photo_titles', all, false);
+    draw(false);
+  };
+  const draw = (editing) => {
+    const t = photoSectionTitle(cat, { job: jobType(ctx.data), modality: modality(ctx.data) });
+    if (editing) {
+      const inp = h('input', { type: 'text', value: own(), placeholder: `${t.light}${t.bold}`, maxlength: 120, 'aria-label': 'Título en el PDF (solo en este informe)' });
+      box.replaceChildren(h('div', { class: 'sublabel' }, 'Título en el PDF (solo en este informe)'), inp,
+        h('div', { class: 'row mt' },
+          h('button', { type: 'button', class: 'btn small primary', onclick: () => save(inp.value.trim()) }, 'Guardar'),
+          h('button', { type: 'button', class: 'btn small', onclick: () => draw(false) }, 'Cancelar'),
+          own() ? h('button', { type: 'button', class: 'btn small', onclick: () => save('') }, 'Volver al de siempre') : null));
+      inp.focus();
+      return;
+    }
+    box.replaceChildren(...[h('span', { class: 'muted' }, 'En el PDF', ': '), h('strong', { 'data-nt': '' }, own() || `${t.light}${t.bold}`),
+      ro ? null : h('button', { type: 'button', class: 'btn small', onclick: () => draw(true) }, icon('edit', { size: 14 }), 'Cambiar')].filter(Boolean));
+  };
+  draw(false);
+  return box;
 }
 
 // ---------------------------------------------------------------------

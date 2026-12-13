@@ -693,12 +693,16 @@ export const INSTALLATION = {
       fields: [
         { key: 'ph_elements', type: 'photoElements', label: 'Fotos por equipo',
           help: 'Toca un equipo para ver todas sus fotos. Cualquier foto de abajo se puede ligar a un equipo con su selector.' },
-        { key: 'ph_ext', type: 'photos', label: 'Fotos exteriores', photoCategory: 'EXTERIOR' },
-        { key: 'ph_int', type: 'photos', label: 'Fotos interiores', photoCategory: 'INTERIOR' },
-        { key: 'ph_speed', type: 'photos', label: 'Speed tests', photoCategory: 'SPEED TESTS', labelFor: (d) => (isStarlink(d) ? 'Speed tests' : 'Capturas de pantalla y pruebas') },
+        // v2.30: apartados «antes» y «generales»; en el PDF, en este orden y con título según el trabajo (pdfTitle: se puede cambiar en el informe)
+        { key: 'ph_ext_before', type: 'photos', label: 'Fotos exteriores – antes de empezar', photoCategory: 'EXTERIOR BEFORE', pdfTitle: true },
+        { key: 'ph_int_before', type: 'photos', label: 'Fotos interiores – antes de empezar', photoCategory: 'INTERIOR BEFORE', pdfTitle: true },
+        { key: 'ph_ext', type: 'photos', label: 'Fotos exteriores', photoCategory: 'EXTERIOR', pdfTitle: true },
+        { key: 'ph_int', type: 'photos', label: 'Fotos interiores', photoCategory: 'INTERIOR', pdfTitle: true },
+        { key: 'ph_general', type: 'photos', label: 'Fotos generales', photoCategory: 'GENERAL', pdfTitle: true },
+        { key: 'ph_speed', type: 'photos', label: 'Speed tests', photoCategory: 'SPEED TESTS', pdfTitle: true, labelFor: (d) => (isStarlink(d) ? 'Speed tests' : 'Capturas de pantalla y pruebas') },
         // v2.28: equipos que se quedan en el sitio (repuestos, equipo retirado…): fotos de dónde quedan; en el PDF, con el material dejado
         { key: 'left_eq', type: 'toggle', label: '¿Dejas equipos en el sitio?', gatesPhotos: 'MATERIAL LEFT ON SITE', gatesLabel: 'Fotos de dónde se dejan los equipos' },
-        { key: 'ph_left_eq', type: 'photos', label: 'Fotos de dónde se dejan los equipos', photoCategory: 'MATERIAL LEFT ON SITE', showIf: (d) => d.left_eq === true,
+        { key: 'ph_left_eq', type: 'photos', label: 'Fotos de dónde se dejan los equipos', photoCategory: 'MATERIAL LEFT ON SITE', pdfTitle: true, showIf: (d) => d.left_eq === true,
           help: 'Escribe en el pie de cada foto dónde queda (p. ej. cuarto técnico, planta -1). Si es un equipo concreto, elígelo en su selector.' },
       ],
     },

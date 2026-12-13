@@ -17,7 +17,7 @@ async function loadEditor() {
 }
 
 /** Nombre corto de la categoría de una foto, para la etiqueta dentro de un equipo. */
-const CAT_ES = { [PHOTO_EQUIPMENT]: 'Equipo', [PHOTO_SERIAL]: 'Nº de serie', EXTERIOR: 'Exterior', INTERIOR: 'Interior', 'SPEED TESTS': 'Pruebas', EXISTING: 'Existente' };
+const CAT_ES = { [PHOTO_EQUIPMENT]: 'Equipo', [PHOTO_SERIAL]: 'Nº de serie', EXTERIOR: 'Exterior', INTERIOR: 'Interior', 'EXTERIOR BEFORE': 'Exterior antes', 'INTERIOR BEFORE': 'Interior antes', GENERAL: 'General', 'SPEED TESTS': 'Pruebas', EXISTING: 'Existente' };
 
 /**
  * Fotos de una categoría (como siempre) o, con opts.equipmentId, las de un equipo (v2.14).

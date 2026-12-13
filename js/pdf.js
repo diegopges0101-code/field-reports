@@ -3,6 +3,7 @@
 //  Portada · Detalles · Contenido a 2 columnas · Fotos · "Page X of Y"
 // =====================================================================
 import { dataUrlToBytes } from './ui.js';
+import { photoSectionTitle, titleSize } from './photo-sections.js';
 import { parseMarks } from './marks.js';
 
 const W = 960, H = 540;
@@ -359,11 +360,12 @@ export async function buildPdf(model, opts) {
         const hw = fonts.bold.widthOfTextAtSize(safe(head), 28);
         if (g.element.sub) text(p, fitText(g.element.sub, fonts.reg, 15, W - 70 - hw - 14), 35 + hw + 14, 62 + 28 - 15, 15, fonts.reg, C.gray); // misma línea base que el título
       } else {
-      const isSpeed = g.category === 'SPEED TESTS';
-      const lightWord = isSpeed ? (model.modality === 'vsat' ? 'SCREENSHOTS AND ' : '') : `${g.category} `;
-      const boldWord = isSpeed ? (model.modality === 'vsat' ? 'TESTS' : 'SPEED TESTS') : g.category === 'SKY VIEW' ? 'CHECK' : g.category === 'MATERIAL LEFT ON SITE' ? 'IMAGES' : 'INSTALLATION IMAGES';
-      text(p, lightWord, 35, 62, 28, fonts.reg, C.dark);
-      text(p, boldWord, 35 + fonts.reg.widthOfTextAtSize(safe(lightWord), 28), 62, 28, fonts.bold, C.dark);
+      // v2.30: título según el tipo de trabajo o el que puso el informe; si es largo, la letra se reduce para que quepa
+      const { light: lightWord, bold: boldWord } = g.title || photoSectionTitle(g.category, { modality: model.modality });
+      const ts = titleSize((s) => fonts.reg.widthOfTextAtSize(safe(lightWord), s) + fonts.bold.widthOfTextAtSize(safe(boldWord), s), 28, W - 70);
+      const ty = 62 + 28 - ts; // misma línea base que con el tamaño normal
+      text(p, lightWord, 35, ty, ts, fonts.reg, C.dark);
+      text(p, boldWord, 35 + fonts.reg.widthOfTextAtSize(safe(lightWord), ts), ty, ts, fonts.bold, C.dark);
       }
       const boxW = pair.length === 1 ? 780 : 420, gap = 20;
       const x0 = (W - (boxW * pair.length + gap * (pair.length - 1))) / 2;
