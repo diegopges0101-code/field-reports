@@ -222,3 +222,9 @@ export function emailList(s) {
 }
 /** La primera dirección mal escrita (o undefined). */
 export const badEmail = (list) => list.find((m) => !EMAIL_RE.test(m));
+
+/** v2.34.2: «Para» del correo del día: los correos de equipo y el del Case de NetSuite del informe (si está bien escrito), sin repetir. */
+export function dailyRecipients(report, people = [], config = {}) {
+  const ns = emailList(report?.data?.ns_email).filter((m) => !badEmail([m]));
+  return emailList([teamEmails(report, people, config), ...ns].join(',')).join(', ');
+}

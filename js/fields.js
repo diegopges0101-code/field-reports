@@ -21,7 +21,7 @@ import { signatureField } from './signature.js';
 import { fieldUnits, unitValues, unitData, unitFilled } from './units.js';
 import { manages } from './teams.js';
 import { tasksField } from './tasks.js';
-import { LOG_KIND, logPeople, logTotals, logWarnings, sortedLog, entryHasContent, nextLogDate, hoursOf, fmtHours, entryEditable, entryAuthor, initials, dayParts, partEditable, dailyMail, untranslated, teamEmails, emailList, badEmail, DAILY_SERVER } from './worklog.js';
+import { LOG_KIND, logPeople, logTotals, logWarnings, sortedLog, entryHasContent, nextLogDate, hoursOf, fmtHours, entryEditable, entryAuthor, initials, dayParts, partEditable, dailyMail, untranslated, teamEmails, dailyRecipients, emailList, badEmail, DAILY_SERVER } from './worklog.js';
 
 /**
  * ctx = { data, set(key, value, rerender), people, catalog, readOnly, report }
@@ -974,7 +974,9 @@ function workLog(ctx, rows0, roAll, onChange0, dc = () => ({})) {
     const e = rows.find((r) => r.id === id) || e0;
     const mail = dailyMail({ report: rep, entry: e, persons });
     const left = untranslated(rep, e).length;
-    const def = teamEmails(rep, state.people, state.config);
+    // v2.34.2: el correo del equipo y el del Case de NetSuite (paso «Servicio»), si lo hay
+    const def = dailyRecipients(rep, state.people, state.config);
+    const noTeam = !teamEmails(rep, state.people, state.config);
     // v2.34.1: varias direcciones separadas como sea; al salir del cuadro quedan con comas
     const tidy = (ev) => { const l = emailList(ev.target.value); if (l.length) ev.target.value = l.join(', '); };
     const to = h('input', { inputmode: 'email', autocomplete: 'email', placeholder: 'nombre@empresa.com, otro@empresa.com', value: def, onchange: tidy });
@@ -1001,7 +1003,7 @@ function workLog(ctx, rows0, roAll, onChange0, dc = () => ({})) {
       left ? h('div', { class: 'warn full' }, `${left} texto(s) no se han podido traducir al inglés y salen como se escribieron. Puedes corregirlos en el cuerpo antes de enviar.`) : null,
       h('div', { class: 'muted small full' }, 'El correo del día sale siempre en inglés.'),
       h('div', { class: 'field full' }, h('label', { class: 'label' }, 'Para'), to,
-        def ? null : h('div', { class: 'muted small' }, 'Pon el correo del equipo en «Equipos de trabajo» y saldrá aquí solo.')),
+        noTeam ? h('div', { class: 'muted small' }, 'Pon el correo del equipo en «Equipos de trabajo» y saldrá aquí solo.') : null),
       h('div', { class: 'field full' }, h('label', { class: 'label' }, 'CC'), cc,
         h('div', { class: 'muted small' }, 'Para poner varios, sepáralos con una coma. Ejemplo: nombre@empresa.com, otro@empresa.com')),
       h('div', { class: 'field full' }, h('label', { class: 'label' }, 'Asunto'), subject),
