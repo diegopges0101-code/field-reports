@@ -9,7 +9,7 @@ import { photoSectionTitle } from './photo-sections.js';
 import { forClient, setForClient } from './photo-client.js';
 import { hasSatSvc, antennaSystem } from './systems.js';
 import { photoElements, elementName, PHOTO_EQUIPMENT, PHOTO_SERIAL, versionGte } from './elements.js';
-import { listPhotos, deletePhoto, updatePhoto, photoLinksOnServer, state, sync } from './store.js';
+import { listPhotos, deletePhoto, updatePhoto, photoLinksOnServer, state, sync, saveLocal } from './store.js';
 import { sendMail } from './mailer.js';
 import { readSerial } from './serial.js';
 import { api } from './api.js';
@@ -21,7 +21,7 @@ import { signatureField } from './signature.js';
 import { fieldUnits, unitValues, unitData, unitFilled } from './units.js';
 import { manages } from './teams.js';
 import { tasksField } from './tasks.js';
-import { LOG_KIND, logPeople, logTotals, logWarnings, sortedLog, entryHasContent, nextLogDate, hoursOf, fmtHours, entryEditable, entryAuthor, initials, dayParts, partEditable, dailyMail, teamEmails, DAILY_SERVER } from './worklog.js';
+import { LOG_KIND, logPeople, logTotals, logWarnings, sortedLog, entryHasContent, nextLogDate, hoursOf, fmtHours, entryEditable, entryAuthor, initials, dayParts, partEditable, dailyMail, untranslated, teamEmails, emailList, badEmail, DAILY_SERVER } from './worklog.js';
 
 /**
  * ctx = { data, set(key, value, rerender), people, catalog, readOnly, report }
@@ -949,24 +949,48 @@ function workLog(ctx, rows0, roAll, onChange0, dc = () => ({})) {
   const parts = (e) => dayParts(e, persons).map((p) => (p.general
     ? area(e, 'desc', persons.length ? 'General' : 'Qué se hizo', 'Trabajos del día, esperas, con quién se habló…', true, roAll || !entryEditable(e, me, boss))
     : area(e, 'work', didLabel(p.name), 'Trabajos del día, esperas, con quién se habló…', true, roAll || !partEditable(e, p.key, me, boss, serverOk), p.key)));
-  // v2.34: el día por correo (Para: los correos de equipo de las personas del informe)
-  const mailDay = (id) => {
-    const e = rows.find((r) => r.id === id);
-    if (!e) return;
+  // v2.34.1: lo que falte por traducir del día se traduce al abrir el correo (como «Traducir al inglés» de «Revisar inglés»)
+  // y, si se puede editar el informe, se guarda en él: así también lo usa el PDF y se puede revisar allí.
+  const translateDay = async (e) => {
     const rep = { ...ctx.report, data: ctx.data };
-    const mail = dailyMail({ report: rep, entry: e, persons, tr, dateText: day(e.date), kindText: tr(kindEs(e.kind || 'Service')) });
+    const todo = untranslated(rep, e);
+    if (!todo.length || !navigator.onLine) return rep;
+    try {
+      toast('Traduciendo al inglés…');
+      const res = await api('translate', { texts: todo.map((x) => x.text) }, { timeout: 120000 });
+      const en = { ...(ctx.report.english || {}) };
+      todo.forEach((x, k) => { if (res[k]?.ok && String(res[k].text || '').trim()) en[x.path] = { src: x.text, en: res[k].text, status: 'auto' }; });
+      if (!roAll) { ctx.report.english = en; await saveLocal(ctx.report); }
+      return { ...rep, english: en };
+    } catch { return rep; }
+  };
+  // v2.34: el día por correo, siempre en inglés (Para: los correos de equipo de las personas del informe)
+  const mailDay = async (id, btn) => {
+    const e0 = rows.find((r) => r.id === id);
+    if (!e0) return;
+    btn.disabled = true;
+    let rep;
+    try { rep = await translateDay(e0); } finally { btn.disabled = false; }
+    const e = rows.find((r) => r.id === id) || e0;
+    const mail = dailyMail({ report: rep, entry: e, persons });
+    const left = untranslated(rep, e).length;
     const def = teamEmails(rep, state.people, state.config);
-    const to = h('input', { inputmode: 'email', autocomplete: 'email', value: def });
-    const cc = h('input', { inputmode: 'email', autocomplete: 'email', value: '' });
+    // v2.34.1: varias direcciones separadas como sea; al salir del cuadro quedan con comas
+    const tidy = (ev) => { const l = emailList(ev.target.value); if (l.length) ev.target.value = l.join(', '); };
+    const to = h('input', { inputmode: 'email', autocomplete: 'email', placeholder: 'nombre@empresa.com, otro@empresa.com', value: def, onchange: tidy });
+    const cc = h('input', { inputmode: 'email', autocomplete: 'email', placeholder: 'nombre@empresa.com, otro@empresa.com', value: '', onchange: tidy });
     const subject = h('input', { value: mail.subject });
     const body = h('textarea', { rows: 12 }, mail.body);
     const send = async (btn) => {
-      const dest = to.value.trim();
-      if (!dest) return toast('Falta el destinatario');
+      const toL = emailList(to.value), ccL = emailList(cc.value);
+      if (!toL.length) return toast('Falta el destinatario');
+      const bad = badEmail([...toL, ...ccL]);
+      if (bad) return toast(`Correo no válido: ${bad}`);
+      const dest = toL.join(', ');
       btn.disabled = true;
       try {
         await sync().catch(() => {}); // el servidor solo envía (y registra) informes que ya tiene
-        const res = await sendMail({ reportId: ctx.report.id, to: dest, cc: cc.value.trim(), subject: subject.value, body: body.value, channel: 'daily',
+        const res = await sendMail({ reportId: ctx.report.id, to: dest, cc: ccL.join(', '), subject: subject.value, body: body.value, channel: 'daily',
           confirm: [`¿Enviar el diario del ${day(e.date)} a ${dest}?`] });
         if (!res) return;
         m.close();
@@ -974,10 +998,12 @@ function workLog(ctx, rows0, roAll, onChange0, dc = () => ({})) {
       } catch (err) { toast(err?.message || String(err), 6000); } finally { btn.disabled = false; }
     };
     const m = modal('Correo del día', h('div', { class: 'form-grid' },
+      left ? h('div', { class: 'warn full' }, `${left} texto(s) no se han podido traducir al inglés y salen como se escribieron. Puedes corregirlos en el cuerpo antes de enviar.`) : null,
+      h('div', { class: 'muted small full' }, 'El correo del día sale siempre en inglés.'),
       h('div', { class: 'field full' }, h('label', { class: 'label' }, 'Para'), to,
-        def ? null : h('div', { class: 'muted small' }, 'Pon el correo del equipo en «Equipos de trabajo» y saldrá aquí solo.'),
-        h('div', { class: 'muted small' }, 'Varios: sepáralos con comas')),
-      h('div', { class: 'field full' }, h('label', { class: 'label' }, 'CC'), cc),
+        def ? null : h('div', { class: 'muted small' }, 'Pon el correo del equipo en «Equipos de trabajo» y saldrá aquí solo.')),
+      h('div', { class: 'field full' }, h('label', { class: 'label' }, 'CC'), cc,
+        h('div', { class: 'muted small' }, 'Para poner varios, sepáralos con una coma. Ejemplo: nombre@empresa.com, otro@empresa.com')),
       h('div', { class: 'field full' }, h('label', { class: 'label' }, 'Asunto'), subject),
       h('div', { class: 'field full' }, h('label', { class: 'label' }, 'Cuerpo'), body)), [
       h('button', { class: 'btn', onclick: () => m.close() }, 'Cancelar'),
@@ -1028,7 +1054,7 @@ function workLog(ctx, rows0, roAll, onChange0, dc = () => ({})) {
       parts(e),
       area(e, 'issues', 'Incidencias del día (opcional)', 'Problemas encontrados, causa confirmada o hipótesis, qué se hizo', true, ro),
       area(e, 'internal', 'Nota interna (opcional)', 'Solo para la oficina', false, ro),
-      h('div', { class: 'row mt' }, h('button', { type: 'button', class: 'btn small', onclick: () => mailDay(e.id) }, icon('mail', { size: 16 }), 'Enviar este día por correo')));
+      h('div', { class: 'row mt' }, h('button', { type: 'button', class: 'btn small', onclick: (ev) => mailDay(e.id, ev.currentTarget) }, icon('mail', { size: 16 }), 'Enviar este día por correo')));
   });
   drawTotals();
   return h('div', { class: 'stack' }, totalsEl,

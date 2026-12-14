@@ -149,28 +149,51 @@ export function partEditable(e, key, userId, boss = false, serverOk = false) {
 }
 
 const lines = (arr) => arr.filter(Boolean);
+const trimmed = (t) => String(t ?? '').trim();
+/** Textos escritos a mano del día, con su ruta de traducción («Revisar inglés»): lo de cada persona, lo general, incidencias y nota. */
+export function mailTexts(entry) {
+  const id = entry?.id;
+  return [...Object.entries(entry?.work ?? {}).map(([k, t]) => ({ path: `log.${id}.work.${k}`, text: trimmed(t) })),
+    ...['desc', 'issues', 'internal'].map((k) => ({ path: `log.${id}.${k}`, text: trimmed(entry?.[k]) }))].filter((x) => x.text);
+}
+const direct = (report) => (report?.data?.input_lang ?? 'es') === 'en'; // escrito directamente en inglés
+// Traducción válida: la de este mismo texto (no de uno anterior), que no falló y no está vacía
+const validEn = (report, path, t) => { const e = report?.english?.[path]; return e && e.src === t && e.status !== 'failed' && trimmed(e.en) ? trimmed(e.en) : ''; };
+const enOf = (report, path, text) => { const t = trimmed(text); return !t || direct(report) ? t : validEn(report, path, t) || t; };
+/** v2.34.1: textos del día que aún no tienen traducción al inglés válida (ninguno si el informe se escribe en inglés). */
+export function untranslated(report, entry) {
+  if (direct(report)) return [];
+  return mailTexts(entry).filter(({ path, text }) => !validEn(report, path, text));
+}
+const enDate = (iso) => {
+  const [y, m, d] = String(iso || '').split('-').map(Number);
+  return y && m && d ? new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : '';
+};
 /**
- * Correo de un día del diario. Los títulos pasan por tr (idioma de la app de quien envía); los textos van tal cual.
- * persons = [{ key, name }] (logPeople); dateText y kindText ya en el idioma de la app.
+ * Correo de un día del diario, siempre en inglés (v2.34.1): títulos, fecha y tipo de jornada; lo escrito a mano, con su
+ * traducción de «Revisar inglés» si la hay y está al día (si no, tal cual). persons = [{ key, name }] (logPeople).
  */
-export function dailyMail({ report, entry, persons = [], tr = (s) => s, dateText = '', kindText = '' }) {
+export function dailyMail({ report, entry, persons = [] }) {
   const d = report?.data ?? {};
-  const site = [d.site_code, d.site_name].map((x) => String(x ?? '').trim()).filter(Boolean).join(' – ');
-  const num = String(report?.number ?? '').trim(), cs = String(d.ns_case ?? '').trim();
-  const subject = (cs ? `[Case ${cs}] ` : '') + lines([`${tr('Diario')} ${dateText}`.trim(), site, num]).join(' – ');
+  const site = [d.site_code, d.site_name].map(trimmed).filter(Boolean).join(' – ');
+  const num = trimmed(report?.number), cs = trimmed(d.ns_case);
+  const dateText = enDate(entry?.date) || 'No date';
+  const kind = LOG_KIND.find((k) => k.v === entry?.kind)?.v || 'Service';
+  const subject = (cs ? `[Case ${cs}] ` : '') + lines([`Work log ${dateText}`, site, num]).join(' – ');
   const nameOf = (k) => persons.find((p) => p.key === k)?.name || (String(k).startsWith('x:') ? String(k).slice(2) : k);
   const keys = [...persons.map((p) => p.key), ...Object.keys(entry?.hours ?? {}).filter((k) => !persons.some((p) => p.key === k))];
   const hrs = keys.map((k) => [k, hoursOf(entry?.hours?.[k])]).filter(([, n]) => n != null && n > 0);
   const total = hrs.reduce((a, [, n]) => a + n, 0);
-  const works = keys.map((k) => [k, String(entry?.work?.[k] ?? '').trim()]).filter(([, t]) => t);
-  const txt = (k) => String(entry?.[k] ?? '').trim();
+  const wkeys = [...keys, ...Object.keys(entry?.work ?? {}).filter((k) => !keys.includes(k))];
+  const works = wkeys.map((k) => [k, enOf(report, `log.${entry?.id}.work.${k}`, entry?.work?.[k])]).filter(([, t]) => t);
+  const txt = (k) => enOf(report, `log.${entry?.id}.${k}`, entry?.[k]);
   const blocks = [
-    lines([lines([tr('Diario'), dateText, site]).join(' – '),
-      num ? `${tr('Informe')} ${num}${cs ? ` · Case ${cs}` : ''}` : cs ? `Case ${cs}` : '',
-      kindText ? `${tr('Jornada')}: ${kindText}` : '']),
-    hrs.length ? [tr('Horas'), ...hrs.map(([k, n]) => `${nameOf(k)}: ${fmtHours(n)} h`), `${tr('Total')}: ${fmtHours(total)} h`] : [],
-    works.length ? [tr('Qué hizo cada uno'), ...works.map(([k, t]) => `${nameOf(k)}: ${t}`)] : [],
-    lines([txt('desc') ? `${tr('General')}: ${txt('desc')}` : '', txt('issues') ? `${tr('Incidencias')}: ${txt('issues')}` : '', txt('internal') ? `${tr('Nota interna')}: ${txt('internal')}` : '']),
+    lines([lines(['Work log', dateText, site]).join(' – '),
+      num ? `Report ${num}${cs ? ` · Case ${cs}` : ''}` : cs ? `Case ${cs}` : '',
+      `Day type: ${kind}`]),
+    hrs.length ? ['Hours', ...hrs.map(([k, n]) => `${nameOf(k)}: ${fmtHours(n)} h`), `Total: ${fmtHours(total)} h`] : [],
+    works.length ? ['What each person did', ...works.map(([k, t]) => `${nameOf(k)}: ${t}`)] : [],
+    lines([txt('desc') ? `General: ${txt('desc')}` : '', txt('issues') ? `Issues: ${txt('issues')}` : '', txt('internal') ? `Internal note: ${txt('internal')}` : '']),
   ];
   return { subject, body: blocks.filter((b) => b.length).map((b) => b.join('\n')).join('\n\n') };
 }
@@ -189,3 +212,13 @@ export function teamEmails(report, people = [], config = {}) {
   }
   return out.join(', ');
 }
+
+// v2.34.1: varias direcciones de correo, separadas por coma, punto y coma, espacio o salto de línea; sin repetir
+const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+export function emailList(s) {
+  const out = [], seen = new Set();
+  for (const m of String(s ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean)) if (!seen.has(m.toLowerCase())) { seen.add(m.toLowerCase()); out.push(m); }
+  return out;
+}
+/** La primera dirección mal escrita (o undefined). */
+export const badEmail = (list) => list.find((m) => !EMAIL_RE.test(m));

@@ -12,7 +12,7 @@ import { versionGte } from '../elements.js';
 import { ROLE_LABEL, ledTeams, teamsOnServer } from '../teams.js';
 import { can, grantable } from '../perms.js';
 import { showPassword } from './admin.js';
-import { DAILY_SERVER } from '../worklog.js';
+import { DAILY_SERVER, emailList } from '../worklog.js';
 
 export const TEAM_ADMIN_SERVER = '2.8.0';
 
@@ -108,9 +108,9 @@ export async function teamsView(page) {
       const mail = String(teamMails()[t.id] || '');
       if (mailOk && (boss || mine)) {
         return h('div', { class: 'mt' }, h('div', { class: 'sublabel' }, 'Correo del equipo'),
-          h('input', { class: 'team-mail', inputmode: 'email', autocomplete: 'off', placeholder: 'ej. equipo@empresa.com', value: mail,
-            onchange: (e) => run(() => api('setTeamEmail', { team_id: t.id, email: e.target.value }), 'Correo del equipo guardado') }),
-          h('div', { class: 'muted tiny' }, 'Varios: sepáralos con comas'));
+          h('input', { class: 'team-mail', inputmode: 'email', autocomplete: 'off', placeholder: 'nombre@empresa.com, otro@empresa.com', value: mail,
+            onchange: (e) => run(() => api('setTeamEmail', { team_id: t.id, email: emailList(e.target.value).join(', ') }), 'Correo del equipo guardado') }),
+          h('div', { class: 'muted tiny' }, 'Para poner varios, sepáralos con una coma. Ejemplo: nombre@empresa.com, otro@empresa.com'));
       }
       return mail ? h('div', { class: 'mt' }, h('div', { class: 'sublabel' }, 'Correo del equipo'), h('span', { class: 'small', 'data-nt': '' }, mail)) : null;
     };
