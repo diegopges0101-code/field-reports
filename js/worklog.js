@@ -49,7 +49,7 @@ export function sortedLog(log = []) {
 
 /** ¿La entrada tiene algo escrito? (las vacías no salen en el informe) */
 export const entryHasContent = (e) => !!(e && (e.date || (e.desc ?? '').trim() || (e.issues ?? '').trim() || (e.internal ?? '').trim()
-  || Object.values(e.hours ?? {}).some((h) => hoursOf(h) != null)));
+  || Object.values(e.hours ?? {}).some((h) => hoursOf(h) != null) || Object.values(e.work ?? {}).some((t) => String(t ?? '').trim())));
 
 /**
  * Totales: { total, byPerson: { key: { total, byKind: { Service: n… } } }, byKind: { Service: n… } }
@@ -125,4 +125,67 @@ export function initials(name) {
   const w = String(name || '').trim().split(/\s+/).filter(Boolean);
   if (!w.length) return '?';
   return ((w[0][0] || '') + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase();
+}
+
+// ---------------------------------------------------------------------
+// v2.34: «Qué hizo <persona>» en cada día (e.work = { clave de persona: texto }; e.desc es lo general).
+// Cada persona escribe la suya aunque el día lo creara otro (servidor ≥ 2.16.0, checkLog); el autor y el jefe, todas.
+// ---------------------------------------------------------------------
+export const DAILY_SERVER = '2.16.0';
+
+/** Casillas del día: una por persona y la general; con una sola persona, solo la suya (y la general si ya tenía texto). */
+export function dayParts(e, persons = []) {
+  const general = { key: '', general: true };
+  if (!persons.length) return [general];
+  const own = persons.map((p) => ({ key: p.key, name: p.name }));
+  if (persons.length === 1) return String(e?.desc ?? '').trim() ? [...own, general] : own;
+  return [...own, general];
+}
+
+/** ¿Puede esta persona escribir esa casilla? (key '' = la general) */
+export function partEditable(e, key, userId, boss = false, serverOk = false) {
+  if (entryEditable(e, userId, boss)) return true;
+  return !!key && serverOk && String(key) === String(userId || '');
+}
+
+const lines = (arr) => arr.filter(Boolean);
+/**
+ * Correo de un día del diario. Los títulos pasan por tr (idioma de la app de quien envía); los textos van tal cual.
+ * persons = [{ key, name }] (logPeople); dateText y kindText ya en el idioma de la app.
+ */
+export function dailyMail({ report, entry, persons = [], tr = (s) => s, dateText = '', kindText = '' }) {
+  const d = report?.data ?? {};
+  const site = [d.site_code, d.site_name].map((x) => String(x ?? '').trim()).filter(Boolean).join(' – ');
+  const num = String(report?.number ?? '').trim(), cs = String(d.ns_case ?? '').trim();
+  const subject = (cs ? `[Case ${cs}] ` : '') + lines([`${tr('Diario')} ${dateText}`.trim(), site, num]).join(' – ');
+  const nameOf = (k) => persons.find((p) => p.key === k)?.name || (String(k).startsWith('x:') ? String(k).slice(2) : k);
+  const keys = [...persons.map((p) => p.key), ...Object.keys(entry?.hours ?? {}).filter((k) => !persons.some((p) => p.key === k))];
+  const hrs = keys.map((k) => [k, hoursOf(entry?.hours?.[k])]).filter(([, n]) => n != null && n > 0);
+  const total = hrs.reduce((a, [, n]) => a + n, 0);
+  const works = keys.map((k) => [k, String(entry?.work?.[k] ?? '').trim()]).filter(([, t]) => t);
+  const txt = (k) => String(entry?.[k] ?? '').trim();
+  const blocks = [
+    lines([lines([tr('Diario'), dateText, site]).join(' – '),
+      num ? `${tr('Informe')} ${num}${cs ? ` · Case ${cs}` : ''}` : cs ? `Case ${cs}` : '',
+      kindText ? `${tr('Jornada')}: ${kindText}` : '']),
+    hrs.length ? [tr('Horas'), ...hrs.map(([k, n]) => `${nameOf(k)}: ${fmtHours(n)} h`), `${tr('Total')}: ${fmtHours(total)} h`] : [],
+    works.length ? [tr('Qué hizo cada uno'), ...works.map(([k, t]) => `${nameOf(k)}: ${t}`)] : [],
+    lines([txt('desc') ? `${tr('General')}: ${txt('desc')}` : '', txt('issues') ? `${tr('Incidencias')}: ${txt('issues')}` : '', txt('internal') ? `${tr('Nota interna')}: ${txt('internal')}` : '']),
+  ];
+  return { subject, body: blocks.filter((b) => b.length).map((b) => b.join('\n')).join('\n\n') };
+}
+
+/** Correos de equipo (config.team_emails) de los equipos de las personas del informe, sin repetir: «a@x.com, b@y.com». */
+export function teamEmails(report, people = [], config = {}) {
+  let map = {};
+  try { const v = JSON.parse(config?.team_emails || '{}'); if (v && typeof v === 'object' && !Array.isArray(v)) map = v; } catch { map = {}; }
+  const d = report?.data ?? {};
+  const ids = (x) => (Array.isArray(x) ? x : String(x ?? '').split(',')).map((s) => String(s).trim()).filter(Boolean);
+  const who = [...ids(report?.created_by), ...ids(d.technicians?.ids), ...ids(d.supervisor?.ids), ...ids(report?.participants), ...ids(report?.assigned_to)];
+  const out = [], seen = new Set();
+  for (const id of who) {
+    const team = people.find((p) => p.id === id)?.team_id;
+    for (const m of ids(team ? map[team] : '')) if (!seen.has(m.toLowerCase())) { seen.add(m.toLowerCase()); out.push(m); }
+  }
+  return out.join(', ');
 }

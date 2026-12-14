@@ -9,7 +9,8 @@ import { photoSectionTitle } from './photo-sections.js';
 import { forClient, setForClient } from './photo-client.js';
 import { hasSatSvc, antennaSystem } from './systems.js';
 import { photoElements, elementName, PHOTO_EQUIPMENT, PHOTO_SERIAL, versionGte } from './elements.js';
-import { listPhotos, deletePhoto, updatePhoto, photoLinksOnServer, state } from './store.js';
+import { listPhotos, deletePhoto, updatePhoto, photoLinksOnServer, state, sync } from './store.js';
+import { sendMail } from './mailer.js';
 import { readSerial } from './serial.js';
 import { api } from './api.js';
 import { reverseGeocode, parseCoords, GEO_KEYS } from './geo.js';
@@ -20,7 +21,7 @@ import { signatureField } from './signature.js';
 import { fieldUnits, unitValues, unitData, unitFilled } from './units.js';
 import { manages } from './teams.js';
 import { tasksField } from './tasks.js';
-import { LOG_KIND, logPeople, logTotals, logWarnings, sortedLog, entryHasContent, nextLogDate, hoursOf, fmtHours, entryEditable, entryAuthor, initials } from './worklog.js';
+import { LOG_KIND, logPeople, logTotals, logWarnings, sortedLog, entryHasContent, nextLogDate, hoursOf, fmtHours, entryEditable, entryAuthor, initials, dayParts, partEditable, dailyMail, teamEmails, DAILY_SERVER } from './worklog.js';
 
 /**
  * ctx = { data, set(key, value, rerender), people, catalog, readOnly, report }
@@ -929,10 +930,59 @@ function workLog(ctx, rows0, roAll, onChange0, dc = () => ({})) {
     const e = { id: uid(), date: nextLogDate(ctx.data), kind: copyPrev && last ? last.kind || 'Service' : 'Service', hours: copyPrev && last ? { ...(last.hours || {}) } : {}, desc: '', issues: '', internal: '', by: me, at: new Date().toISOString() };
     onChange([...rows, e], true);
   };
-  const area = (e, key, label, placeholder, mic, ro) => {
-    const ta = h('textarea', { rows: 2, placeholder, disabled: ro, oninput: (ev) => setRow(e.id, { [key]: ev.target.value }, false) }, e[key] ?? '');
-    const m = mic && !ro ? micButton(ta, (txt) => setRow(e.id, { [key]: txt }, false)) : null;
-    return h('div', { class: 'mt' }, h('div', { class: 'sublabel' }, label), richText(ta, m ? h('div', { class: 'with-mic' }, ta, m, m._live) : ta));
+  // v2.34: «Qué hizo <persona>» se guarda en e.work[clave]; se lee la fila actual para no pisar lo de los demás
+  const setWork = (id, key, txt) => {
+    const work = { ...(rows.find((r) => r.id === id)?.work || {}) };
+    if (String(txt ?? '').trim()) work[key] = txt; else delete work[key];
+    setRow(id, { work }, false);
+  };
+  // part: clave de la persona (casilla «Qué hizo»); sin ella, el campo key del día
+  const area = (e, key, label, placeholder, mic, ro, part) => {
+    const put = (txt) => (part == null ? setRow(e.id, { [key]: txt }, false) : setWork(e.id, part, txt));
+    const ta = h('textarea', { rows: 2, placeholder, disabled: ro, oninput: (ev) => put(ev.target.value) }, (part == null ? e[key] : e.work?.[part]) ?? '');
+    const m = mic && !ro ? micButton(ta, put) : null;
+    return h('div', { class: 'mt', 'data-part': part ?? (key === 'desc' ? '' : null) }, h('div', { class: 'sublabel' }, label), richText(ta, m ? h('div', { class: 'with-mic' }, ta, m, m._live) : ta));
+  };
+  const serverOk = versionGte(state.serverVersion, DAILY_SERVER);
+  // «Qué hizo {0}» con el nombre sin traducir (en inglés el nombre va en medio)
+  const didLabel = (name) => { const [a, b = ''] = tr('Qué hizo {0}').split('{0}'); return [a, h('span', { 'data-nt': '' }, name), b]; };
+  const parts = (e) => dayParts(e, persons).map((p) => (p.general
+    ? area(e, 'desc', persons.length ? 'General' : 'Qué se hizo', 'Trabajos del día, esperas, con quién se habló…', true, roAll || !entryEditable(e, me, boss))
+    : area(e, 'work', didLabel(p.name), 'Trabajos del día, esperas, con quién se habló…', true, roAll || !partEditable(e, p.key, me, boss, serverOk), p.key)));
+  // v2.34: el día por correo (Para: los correos de equipo de las personas del informe)
+  const mailDay = (id) => {
+    const e = rows.find((r) => r.id === id);
+    if (!e) return;
+    const rep = { ...ctx.report, data: ctx.data };
+    const mail = dailyMail({ report: rep, entry: e, persons, tr, dateText: day(e.date), kindText: tr(kindEs(e.kind || 'Service')) });
+    const def = teamEmails(rep, state.people, state.config);
+    const to = h('input', { inputmode: 'email', autocomplete: 'email', value: def });
+    const cc = h('input', { inputmode: 'email', autocomplete: 'email', value: '' });
+    const subject = h('input', { value: mail.subject });
+    const body = h('textarea', { rows: 12 }, mail.body);
+    const send = async (btn) => {
+      const dest = to.value.trim();
+      if (!dest) return toast('Falta el destinatario');
+      btn.disabled = true;
+      try {
+        await sync().catch(() => {}); // el servidor solo envía (y registra) informes que ya tiene
+        const res = await sendMail({ reportId: ctx.report.id, to: dest, cc: cc.value.trim(), subject: subject.value, body: body.value, channel: 'daily',
+          confirm: [`¿Enviar el diario del ${day(e.date)} a ${dest}?`] });
+        if (!res) return;
+        m.close();
+        toast(res.via === 'gmail' ? [`Enviado desde tu Gmail (${res.from}).`, 'Lo tienes en «Enviados».'] : [`Correo aceptado por Google (quedan ${res.remaining} hoy).`, '"Aceptado" no garantiza que se haya entregado.'], 7000);
+      } catch (err) { toast(err?.message || String(err), 6000); } finally { btn.disabled = false; }
+    };
+    const m = modal('Correo del día', h('div', { class: 'form-grid' },
+      h('div', { class: 'field full' }, h('label', { class: 'label' }, 'Para'), to,
+        def ? null : h('div', { class: 'muted small' }, 'Pon el correo del equipo en «Equipos de trabajo» y saldrá aquí solo.'),
+        h('div', { class: 'muted small' }, 'Varios: sepáralos con comas')),
+      h('div', { class: 'field full' }, h('label', { class: 'label' }, 'CC'), cc),
+      h('div', { class: 'field full' }, h('label', { class: 'label' }, 'Asunto'), subject),
+      h('div', { class: 'field full' }, h('label', { class: 'label' }, 'Cuerpo'), body)), [
+      h('button', { class: 'btn', onclick: () => m.close() }, 'Cancelar'),
+      h('button', { class: 'btn primary', onclick: (ev) => send(ev.currentTarget) }, 'Enviar'),
+    ]);
   };
   const cards = sortedLog(rows).map((e) => {
     const ro = roAll || !entryEditable(e, me, boss);
@@ -941,7 +991,7 @@ function workLog(ctx, rows0, roAll, onChange0, dc = () => ({})) {
     const who = e.by
       ? h('div', { class: `log-by${mine ? ' mine' : ''}` }, h('span', { class: 'avatar', 'aria-hidden': 'true', 'data-nt': '' }, initials(author)),
         h('span', {}, mine ? 'Escrito por ti' : h('span', {}, 'Escrito por ', h('strong', { 'data-nt': '' }, author)), e.at ? h('span', { class: 'muted', 'data-nt': '' }, ` · ${fmtAt(e.at)}`) : null),
-        !roAll && ro ? h('span', { class: 'muted small' }, 'Solo lectura') : null)
+        !roAll && ro ? h('span', { class: 'muted small' }, partEditable(e, me, me, boss, serverOk) && persons.some((p) => p.key === me) ? 'Solo tu casilla' : 'Solo lectura') : null)
       : h('div', { class: 'log-by general' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, '—'), h('span', {}, 'General (apunte anterior, sin autor)'));
     const allIn = h('input', { type: 'number', inputmode: 'decimal', step: '0.25', min: 0, max: 24, placeholder: 'h', style: { maxWidth: '90px' }, disabled: ro });
     return h('div', { class: 'card eq log-day' },
@@ -975,14 +1025,15 @@ function workLog(ctx, rows0, roAll, onChange0, dc = () => ({})) {
                 setRow(e.id, { hours }, true);
               } }, 'Aplicar')))
           : h('div', { class: 'muted small' }, 'Añade los técnicos en el paso «Servicio» para apuntar sus horas.')),
-      area(e, 'desc', 'Qué se hizo', 'Trabajos del día, esperas, con quién se habló…', true, ro),
+      parts(e),
       area(e, 'issues', 'Incidencias del día (opcional)', 'Problemas encontrados, causa confirmada o hipótesis, qué se hizo', true, ro),
-      area(e, 'internal', 'Nota interna (opcional)', 'Solo para la oficina', false, ro));
+      area(e, 'internal', 'Nota interna (opcional)', 'Solo para la oficina', false, ro),
+      h('div', { class: 'row mt' }, h('button', { type: 'button', class: 'btn small', onclick: () => mailDay(e.id) }, icon('mail', { size: 16 }), 'Enviar este día por correo')));
   });
   drawTotals();
   return h('div', { class: 'stack' }, totalsEl,
     cards.length ? cards : h('p', { class: 'muted' }, 'Sin días apuntados. El diario es opcional.'),
-    !roAll && rows.some((e) => !entryEditable(e, me, boss)) ? h('div', { class: 'muted small' }, 'Los apuntes de otras personas solo los cambia quien los escribió. Puedes añadir tu propio apunte del mismo día.') : null,
+    !roAll && rows.some((e) => !entryEditable(e, me, boss)) ? h('div', { class: 'muted small' }, serverOk ? 'Los días de otras personas solo los cambia quien los escribió, menos la casilla con tu nombre. Puedes añadir tu propio apunte del mismo día.' : 'Los apuntes de otras personas solo los cambia quien los escribió. Puedes añadir tu propio apunte del mismo día.') : null,
     roAll ? null : h('div', { class: 'chips' },
       h('button', { type: 'button', class: 'chip add', onclick: () => addDay(false) }, '+ Añadir día'),
       rows.some(entryHasContent) ? h('button', { type: 'button', class: 'chip add', onclick: () => addDay(true) }, '+ Día siguiente con las mismas horas') : null));

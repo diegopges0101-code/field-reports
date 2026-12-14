@@ -12,6 +12,7 @@ import { versionGte } from '../elements.js';
 import { ROLE_LABEL, ledTeams, teamsOnServer } from '../teams.js';
 import { can, grantable } from '../perms.js';
 import { showPassword } from './admin.js';
+import { DAILY_SERVER } from '../worklog.js';
 
 export const TEAM_ADMIN_SERVER = '2.8.0';
 
@@ -33,6 +34,9 @@ export async function teamsView(page) {
   };
   const moveTo = (id, team_id, msg) => run(() => api('setUserTeam', { id, team_id }), msg);
   const active = () => state.people.filter((p) => p.active !== false);
+  // v2.34: correo de cada equipo (config.team_emails = { idEquipo: 'a@x.com, b@y.com' }); sale en «Para» del correo del día
+  const teamMails = () => { try { const v = JSON.parse(state.config?.team_emails || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } };
+  const mailOk = versionGte(state.serverVersion, DAILY_SERVER);
   const nameChip = (p, extra) => h('span', { class: `org-chip ${p.id === me.id ? 'me' : ''}` }, h('span', { 'data-nt': '' }, p.name), p.id === me.id ? h('span', { class: 'badge tiny' }, 'Tú') : null, extra || null);
 
   function draw() {
@@ -92,11 +96,23 @@ export async function teamsView(page) {
         edit && addable.length ? h('select', { class: 'mt', 'aria-label': 'Añadir técnico', onchange: (e) => { const id = e.target.value; e.target.value = ''; if (id) moveTo(id, t.id, 'Añadido al equipo'); } },
           h('option', { value: '' }, boss ? '+ Añadir persona…' : '+ Añadir técnico sin equipo…'),
           addable.map((p) => h('option', { value: p.id, 'data-nt': '' }, p.team_id ? `${p.name} (${teams.find((x) => x.id === p.team_id)?.name || ''})` : p.name))) : null,
+        teamMailBox(t, mine),
         mine && !boss && canManage && !addable.length ? h('div', { class: 'muted tiny mt' }, 'No hay técnicos sin equipo para añadir. Para traer a alguien de otro equipo, pídeselo al supervisor general.') : null,
         edit && can('users.create') && versionGte(state.serverVersion, '2.9.0') ? newTechForm(t) : null,
         (mine || boss) ? h('div', { class: 'row wrap mt' }, h('a', { class: 'btn small', href: '#/stats', onclick: () => { try { sessionStorage.setItem('fr_stats_team', t.id); } catch { /* */ } } }, icon('chart', { size: 15 }), 'Estadísticas del equipo')) : null,
         boss && canManage ? teamEditor(t, members) : null);
       return card;
+    };
+    // v2.34: el jefe de ese equipo, el supervisor y el administrador lo cambian; los demás lo ven
+    const teamMailBox = (t, mine) => {
+      const mail = String(teamMails()[t.id] || '');
+      if (mailOk && (boss || mine)) {
+        return h('div', { class: 'mt' }, h('div', { class: 'sublabel' }, 'Correo del equipo'),
+          h('input', { class: 'team-mail', inputmode: 'email', autocomplete: 'off', placeholder: 'ej. equipo@empresa.com', value: mail,
+            onchange: (e) => run(() => api('setTeamEmail', { team_id: t.id, email: e.target.value }), 'Correo del equipo guardado') }),
+          h('div', { class: 'muted tiny' }, 'Varios: sepáralos con comas'));
+      }
+      return mail ? h('div', { class: 'mt' }, h('div', { class: 'sublabel' }, 'Correo del equipo'), h('span', { class: 'small', 'data-nt': '' }, mail)) : null;
     };
     // v2.19: dar de alta un técnico nuevo directamente en este equipo (jefe, supervisor y admin)
     const newTechForm = (t) => {

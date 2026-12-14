@@ -353,7 +353,7 @@ function englishStep(r, readOnly) {
     } catch (e) { toast('Error al traducir: ' + e.message); }
     draw();
   };
-  listPhotos(r.id, { cachedFirst: true }).then((ph) => { items = getTranslatables(r, ph); draw(); });
+  listPhotos(r.id, { cachedFirst: true }).then((ph) => { items = getTranslatables(r, ph, state.people); draw(); });
   return box;
 }
 

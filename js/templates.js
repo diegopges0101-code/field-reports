@@ -445,7 +445,7 @@ const internalStep = {
   title: 'Diario y notas internas',
   fields: [
     { key: 'info_internal', type: 'info', label: 'Todo lo de este paso es interno: sale solo en la versión interna del PDF y del correo, nunca en la del cliente.' },
-    { key: 'log', type: 'worklog', label: 'Diario por días', help: 'Un día por tarjeta: se escribe una vez para todo el equipo y cada persona tiene sus horas.' },
+    { key: 'log', type: 'worklog', label: 'Diario por días', help: 'Un día por tarjeta: cada persona apunta sus horas y lo que hizo; lo general se escribe una vez.' },
     { key: 'internal_notes', type: 'textarea', label: 'Notas internas', translatable: true, noAi: true, placeholder: 'Lo que la oficina debe saber y el cliente no' },
   ],
 };

@@ -24,7 +24,7 @@ export function freeAntenna(e, modelKey) {
     const specs = [band ? `${band} band${band.includes(', ') ? 's' : ''}` : '', antType].filter(Boolean).join(' · ');
     return { name, specs, band, antType, free: !!(brand || dia || band || antType) };
 }
-export function getTranslatables(r, photos) {
+export function getTranslatables(r, photos, people = []) {
     const t = TEMPLATES[r.type];
     const d = r.data;
     const out = [];
@@ -78,6 +78,10 @@ export function getTranslatables(r, photos) {
         if (f.type === 'worklog')
             v?.forEach((e) => {
                 push(`${f.key}.${e.id}.desc`, `Diario ${e.date || ''} – qué se hizo`, e.desc);
+                // v2.34: lo que hizo cada persona (e.work[clave])
+                const ppl = logPeople(d, people);
+                Object.entries(e.work ?? {}).forEach(([k, txt]) => push(`${f.key}.${e.id}.work.${k}`,
+                    `Diario ${e.date || ''} – qué hizo ${ppl.find((p) => p.key === k)?.name || (k.startsWith('x:') ? k.slice(2) : k)}`, txt));
                 push(`${f.key}.${e.id}.issues`, `Diario ${e.date || ''} – incidencias`, e.issues);
                 push(`${f.key}.${e.id}.internal`, `Diario ${e.date || ''} – nota interna`, e.internal);
             });
@@ -816,6 +820,11 @@ export function buildDoc(ctx) {
         const pName = (k) => ppl.find((p) => p.key === k)?.name || k;
         const kindEn = (k) => (LOG_KIND.find((x) => x.v === k) ? k : 'Service');
         const entries = sortedLog(d.log ?? []).filter(entryHasContent);
+        const workLines = (e, lbl) => {
+            const keys = [...ppl.map((p) => p.key), ...Object.keys(e.work ?? {}).filter((k) => !ppl.some((p) => p.key === k))];
+            const lines = keys.map((k) => [k, tx(`log.${e.id}.work.${k}`, e.work?.[k], `${lbl} – qué hizo ${pName(k)}`)]).filter(([, t]) => t);
+            return lines.length ? [P('What each person did:', true), ...lines.map(([k, t]) => P(`${pName(k)}: ${t}`))] : [];
+        };
         const dayBlocks = entries.flatMap((e) => {
             const hrs = Object.entries(e.hours ?? {}).filter(([, v]) => hoursOf(v) != null);
             const lbl = `Diario ${e.date || ''}`;
@@ -823,6 +832,8 @@ export function buildDoc(ctx) {
                 // v2.19: quién escribió el apunte (los anteriores, sin autor, salen como siempre)
                 P(`${e.date ? formatDate(e.date) : 'No date'} – ${kindEn(e.kind)}${e.by ? ` – by ${entryAuthor(e, people, 'former user')}` : ''}`, true),
                 KV(hrs.map(([k, v]) => [pName(k), `${fmtHours(hoursOf(v))} h`])),
+                // v2.34: lo que hizo cada persona, en el orden de las personas del informe
+                ...workLines(e, lbl),
                 P(tx(`log.${e.id}.desc`, e.desc, `${lbl} – qué se hizo`)),
                 P(tx(`log.${e.id}.issues`, e.issues, `${lbl} – incidencias`) ? `Issues: ${tx(`log.${e.id}.issues`, e.issues, `${lbl} – incidencias`)}` : ''),
                 P(tx(`log.${e.id}.internal`, e.internal, `${lbl} – nota interna`) ? `Note: ${tx(`log.${e.id}.internal`, e.internal, `${lbl} – nota interna`)}` : ''),
