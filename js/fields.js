@@ -6,6 +6,7 @@ import { photosField } from './photos.js';
 import { photosBehind } from './photo-gate.js';
 import { OPT, jobType, modality } from './templates.js';
 import { photoSectionTitle } from './photo-sections.js';
+import { forClient, setForClient } from './photo-client.js';
 import { hasSatSvc, antennaSystem } from './systems.js';
 import { photoElements, elementName, PHOTO_EQUIPMENT, PHOTO_SERIAL, versionGte } from './elements.js';
 import { listPhotos, deletePhoto, updatePhoto, photoLinksOnServer, state } from './store.js';
@@ -1026,6 +1027,11 @@ function photoOpts(ctx) {
   return {
     elements: () => photoElements(ctx.report.type, ctx.data),
     stages: () => ctx.report.type === 'installation' && hasSatSvc(ctx.data),
+    // v2.33: interruptor «Para el cliente» en cada foto (la Visita previa lleva todas sus fotos, como siempre)
+    client: ctx.report.type === 'survey' ? null : {
+      get: (p) => forClient(ctx.data, p.id),
+      set: (p, on) => ctx.set('client_photos', setForClient(ctx.data, p.id, on), false),
+    },
   };
 }
 const ELEMENT_ADD = [{ category: PHOTO_EQUIPMENT, label: 'Foto del equipo' }, { category: PHOTO_SERIAL, label: 'Foto del nº de serie' }];

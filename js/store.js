@@ -7,6 +7,7 @@ import { uid, makeThumb, blobToDataUrl } from './ui.js';
 import { runPool } from './pool.js';
 import { photoNet, makePost } from './photo-net.js';
 import { lang } from './i18n.js';
+import { withClientPick } from './photo-client.js';
 import { mergeReport } from './merge.js';
 import { diffOps, applyOp } from './live-ops.js';
 import { prepareMerge, savedMerge } from './live-rules.js';
@@ -85,7 +86,7 @@ export async function bootstrap({ cachedFirst = false } = {}) {
 export async function createReport(type, data) {
   const r = {
     id: uid(), type, number: '', status: 'draft', version: 0,
-    data: { input_lang: lang(), ...(data || initialData(TEMPLATES[type], state.user.id)) }, english: {},
+    data: { input_lang: lang(), ...withClientPick(type, data || initialData(TEMPLATES[type], state.user.id)) }, english: {}, // v2.33: client_pick
     created_by: state.user.id, dirty: true, isNew: true, updated_local: Date.now(),
   };
   await idb.put('reports', r);

@@ -1,4 +1,5 @@
-import { serialWarnings } from '../elements.js';
+import { serialWarnings, photoElements, elementName } from '../elements.js';
+import { clientFilter, equipmentCounts } from '../photo-client.js';
 import { icon } from '../svg.js';
 import * as UI from '../ui.js';
 // Este fichero funciona también sobre la v2.10 (sin confirmDelete): entonces usa el aviso simple de siempre.
@@ -33,14 +34,20 @@ function configFor(r) { return r.status === 'issued' && r.snapshot?.config ? r.s
 /** Foto para el PDF: con sus marcas (textos con tr) y como mucho de 1800 px de lado largo, también sin marcas. */
 export const pdfPhoto = (p, tr) => renderAnnotated(p.dataUrl, p.annots, { maxSide: 1800, quality: 0.86, tr });
 
-async function makeModel(r, audience = 'client') {
+async function makeModel(r, audience = 'client', pdf) {
   const photos = await listPhotos(r.id, { cachedFirst: true });
-  return { model: buildDoc({ report: r, photos, people: peopleFor(r), audience }), photos };
+  return { model: buildDoc({ report: r, photos, people: peopleFor(r), audience, pdf }), photos };
 }
 
-/** audience: 'client' (por defecto: el PDF de siempre, el que se archiva al emitir) o 'internal'. */
-export async function generatePdf(r, onProgress, audience = 'client') {
-  const { model, photos } = await makeModel(r, audience);
+/**
+ * audience: 'client' (por defecto: el PDF de siempre, el que se archiva al emitir) o 'internal'.
+ * pdf (v2.33): { kind: 'full' } (por defecto), { kind: 'photos' } o { kind: 'equipment', equipmentId }.
+ */
+export async function generatePdf(r, onProgress, audience = 'client', pdf = { kind: 'full' }) {
+  const { model, photos: all } = await makeModel(r, audience, pdf);
+  // solo las fotos que salen en este PDF (la versión del cliente y los PDF de fotos llevan menos)
+  const need = new Set(model.photoGroups.flatMap((g) => g.photos.map((x) => x.id)));
+  const photos = all.filter((p) => need.has(p.id));
   if (photos.some((p) => !p.dataUrl)) {
     if (!navigator.onLine) throw new Error('Faltan fotos que no están en este dispositivo y no hay conexión');
     await ensurePhotoData(photos, (a, b) => onProgress?.(`Descargando fotos ${a}/${b}…`));
@@ -78,6 +85,12 @@ export function outputsStep(r, { onChanged }) {
     const snWarn = serialWarnings(r.type, r.data, tr);
     if (snWarn.length) box.appendChild(h('div', { class: 'warn' }, h('strong', {}, 'Revisa los números de serie:'), h('ul', {}, snWarn.map((w) => h('li', { 'data-nt': '' }, `${w.name}: ${tr(w.text)}`)))));
 
+    // v2.33: tipo de PDF (completo, solo fotos o las de un equipo); se mantiene al cambiar entre cliente e interna
+    const survey = r.type === 'survey';
+    const allPhotos = await listPhotos(r.id, { cachedFirst: true });
+    const els = survey ? [] : photoElements(r.type, r.data);
+    let pdfKind = 'full', eqId = null;
+
     // v2.13: versión para el cliente (la de siempre) o interna (+ diario, horas y notas internas)
     let audience = 'client';
     const audBox = h('div', { class: 'seg seg-wrap' });
@@ -103,10 +116,16 @@ export function outputsStep(r, { onChanged }) {
 
     // ---------- PDF ----------
     const status = h('div', { class: 'muted small' }, `Archivo: ${model.fileName}`);
-    const withPdf = async (btn, fn) => {
+    // v2.33: fotos de esta versión (la del cliente, solo las de «Para el cliente») y cuántas tiene cada equipo
+    const shown = clientFilter(r.type, r.data, allPhotos, aud);
+    const counts = equipmentCounts(shown, els);
+    const pdfNow = () => (pdfKind === 'equipment' ? { kind: 'equipment', equipmentId: eqId } : { kind: pdfKind });
+    const noEq = () => pdfKind === 'equipment' && !eqId;
+    const withPdf = async (btn, fn, pdf = pdfNow()) => {
+      if (pdf.kind === 'equipment' && !pdf.equipmentId) return toast('Ningún equipo tiene fotos en esta versión.');
       const done = busy(btn, 'Generando…');
       let res = null;
-      try { res = await generatePdf(r, (t) => { status.textContent = t; }, aud); status.textContent = `Archivo: ${res.model.fileName}`; }
+      try { res = await generatePdf(r, (t) => { status.textContent = t; }, aud, pdf); status.textContent = `Archivo: ${res.model.fileName}`; }
       catch (e) { toast('Error con el PDF: ' + e.message); status.textContent = e.message; }
       // v2.19: los errores de después (Gmail, servidor…) se muestran tal cual, no como «error con el PDF»
       if (res) try { await fn(res); } catch (e) { toast(e.message, 8000); }
@@ -119,15 +138,39 @@ export function outputsStep(r, { onChanged }) {
         catch (e) { if (e.name !== 'AbortError') toast(e.message); }
       } else { downloadBlob(blob, m.fileName); toast('Este dispositivo no comparte archivos: se ha descargado el PDF.'); }
     });
+    const pdfBtns = [
+      h('button', { class: 'btn primary', onclick: (e) => sharePdf(e.target) }, 'Compartir PDF'),
+      h('button', { class: 'btn', onclick: (e) => withPdf(e.target, ({ blob, model: m }) => downloadBlob(blob, m.fileName)) }, 'Descargar'),
+      h('button', { class: 'btn', onclick: (e) => withPdf(e.target, ({ blob }) => {
+        const url = URL.createObjectURL(blob);
+        const m = modal('Vista previa', h('iframe', { class: 'pdf-frame', src: url, title: 'PDF' }));
+        m.el.classList.add('wide');
+      }) }, 'Vista previa')];
+    // v2.33: «Tipo de PDF» (no en la Visita previa). Solo se redibuja esta parte: lo escrito en el correo no se pierde.
+    const kindBox = h('div', { class: 'stack' });
+    const drawKind = () => {
+      if (survey) return;
+      // equipo elegido: el que había si aún tiene fotos en esta versión; si no, el primero que tenga
+      if (!counts.get(eqId)) eqId = els.find((el) => counts.get(el.id) > 0)?.id || null;
+      const seg = h('div', { class: 'seg seg-wrap pdf-kind' }, [['full', 'Completo'], ['photos', 'Solo fotos'], ['equipment', 'Fotos de un equipo']]
+        .map(([k, label]) => h('button', { type: 'button', class: pdfKind === k ? 'on' : '', onclick: () => { pdfKind = k; drawKind(); } }, label)));
+      const eqSel = pdfKind !== 'equipment' ? null
+        : h('select', { class: 'pdf-eq', 'aria-label': 'Equipo', onchange: (e) => { eqId = e.target.value; drawKind(); } },
+          els.map((el) => h('option', { value: el.id, selected: el.id === eqId, disabled: !counts.get(el.id), 'data-nt': '' },
+            `${elementName(el, tr)} · ${tr(`${counts.get(el.id) || 0} foto(s)`)}`)));
+      // replaceChildren escribiría «null» como texto: solo lo que hay
+      kindBox.replaceChildren(...[h('div', { class: 'label' }, 'Tipo de PDF'), seg, eqSel,
+        noEq() ? h('div', { class: 'muted small' }, 'Ningún equipo tiene fotos en esta versión.') : null].filter(Boolean));
+      pdfBtns.forEach((b) => { b.disabled = noEq(); });
+      status.textContent = `Archivo: ${noEq() ? model.fileName : buildDoc({ report: r, photos: allPhotos, people: peopleFor(r), audience: aud, pdf: pdfNow() }).fileName}`;
+    };
+    drawKind();
     box.appendChild(h('div', { class: 'card' }, h('h4', { class: 'h-ico' }, icon('file'), 'PDF'),
-      h('div', { class: 'row wrap' },
-        h('button', { class: 'btn primary', onclick: (e) => sharePdf(e.target) }, 'Compartir PDF'),
-        h('button', { class: 'btn', onclick: (e) => withPdf(e.target, ({ blob, model: m }) => downloadBlob(blob, m.fileName)) }, 'Descargar'),
-        h('button', { class: 'btn', onclick: (e) => withPdf(e.target, ({ blob }) => {
-          const url = URL.createObjectURL(blob);
-          const m = modal('Vista previa', h('iframe', { class: 'pdf-frame', src: url, title: 'PDF' }));
-          m.el.classList.add('wide');
-        }) }, 'Vista previa')),
+      // v2.33: cuántas fotos van al cliente (se eligen con «Para el cliente» en cada foto)
+      !survey && !internal ? h('div', { class: 'muted small' }, `Fotos para el cliente: ${shown.length} de ${allPhotos.length}`) : null,
+      !survey && !internal && !shown.length && allPhotos.length ? h('div', { class: 'warn' }, 'Ninguna foto está marcada «Para el cliente»: el PDF para el cliente saldrá sin fotos.') : null,
+      survey ? null : kindBox,
+      h('div', { class: 'row wrap mt' }, pdfBtns),
       status));
 
     // ---------- NetSuite (v2.16, fase 4): correo interno + PDF completo a la dirección del Case ----------
@@ -165,7 +208,7 @@ export function outputsStep(r, { onChanged }) {
           toast(res.via === 'gmail'
             ? [`Enviado desde tu Gmail (${res.from}).`, caseNo ? `Comprueba en NetSuite que el mensaje y el PDF aparecen en el Case ${caseNo}.` : 'Comprueba en NetSuite que el mensaje y el PDF aparecen en el Case.']
             : [`Correo aceptado por Google (quedan ${res.remaining} hoy).`, caseNo ? `Comprueba en NetSuite que el mensaje y el PDF aparecen en el Case ${caseNo}.` : 'Comprueba en NetSuite que el mensaje y el PDF aparecen en el Case.'], 9000);
-        });
+        }, { kind: 'full' }); // v2.33: a NetSuite siempre el PDF completo
       box.appendChild(h('div', { class: 'card ns-card' }, h('h4', { class: 'h-ico' }, icon('mail'), 'Enviar a NetSuite'),
         h('div', { class: 'form-grid' },
           h('div', { class: 'field half' }, h('label', { class: 'label' }, 'Nº de Case'), nsCase),

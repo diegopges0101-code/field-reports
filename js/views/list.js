@@ -10,12 +10,13 @@ import { can } from '../perms.js';
 import { live } from '../live-report.js';
 import { personOptions } from '../person-filter.js';
 import { versionGte } from '../elements.js';
+import { withClientPick } from '../photo-client.js';
 
 export const STATUS_LABEL = { assigned: 'Asignado', draft: 'Borrador', ready_for_review: 'Para revisar', supervisor_review: 'En el supervisor', changes_requested: 'Correcciones pedidas', approved: 'Aprobado', issued: 'Emitido', archived: 'Archivado' };
 export const TYPE_LABEL = { survey: 'Survey', installation: 'Installation Report' };
 
 // Campos que NO se copian al duplicar (propios de cada sitio / intervención)
-const NOT_COPIED = ['photo_titles', 'site_code', 'site_name', 'contract', 'gps', 'address', 'postcode', 'city', 'region', 'region_code', 'country', 'country_code', 'client_contact', 'recipient_email', 'start_time', 'end_time',
+const NOT_COPIED = ['client_photos', 'photo_titles', 'site_code', 'site_name', 'contract', 'gps', 'address', 'postcode', 'city', 'region', 'region_code', 'country', 'country_code', 'client_contact', 'recipient_email', 'start_time', 'end_time',
   'ip', 'mask', 'gateway', 'dns', 'sl_status', 'sl_obstructions', 'sl_down', 'sl_up', 'sl_latency', 'sl_notes',
   'pp_tests', 'pp_notes', 'final_status', 'pending', 'issues', 'final_notes', 'feasibility', 'conditions', 'conclusion',
   'sky_view', 'sl_tests', 'antenna_notes', 'route_notes', 'access_notes', 'destination_notes', 'onsite_notes', 'onsite_equipment',
@@ -109,10 +110,11 @@ export async function listView(page) {
         if (!chosen.size) return toast('Elige al menos una persona');
         if (!navigator.onLine) return toast('Asignar un trabajo necesita conexión');
         const client = f.client.value.trim();
-        const data = { ...initialData(TEMPLATES[pick.type], null), input_lang: 'es', technicians: { ids: [...chosen], other: '' },
+        // v2.33: un trabajo asignado es un informe nuevo: elige sus fotos para el cliente (client_pick), como los demás
+        const data = withClientPick(pick.type, { ...initialData(TEMPLATES[pick.type], null), input_lang: 'es', technicians: { ids: [...chosen], other: '' },
           ...(client ? (clients.includes(client) ? { client } : { client: '__other', client_other: client }) : {}),
           site_name: f.site.value.trim(), date: f.date.value || new Date().toISOString().slice(0, 10), ns_case: f.ns.value.trim(),
-          ...(pick.type === 'installation' ? { job_type: pick.job_type, modality: pick.modality } : {}) };
+          ...(pick.type === 'installation' ? { job_type: pick.job_type, modality: pick.modality } : {}) });
         e.target.disabled = true;
         try {
           const files = att ? att.added() : [];

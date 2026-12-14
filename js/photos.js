@@ -66,7 +66,7 @@ export function photosField(report, category, ro, dc = () => ({}), opts = {}) {
           p.annots?.length ? h('span', { class: 'badge tiny' }, `${p.annots.length} marca(s)`) : null,
           byElement ? h('span', { class: `badge tiny ph-cat${p.category === PHOTO_SERIAL ? ' sn' : ''}` }, CAT_ES[p.category] || p.category) : null),
         h('input', { placeholder: p.category === PHOTO_SERIAL ? 'Pie de foto (opcional)' : 'Pie de foto', value: p.caption || '', disabled: ro, onchange: async (e) => { p.caption = e.target.value; await updatePhoto(p, { caption: p.caption }); } }),
-        linkSelect(p), stageSelect(p),
+        linkSelect(p), stageSelect(p), clientSwitch(p),
         ro ? null : h('div', { class: 'tools' },
           h('button', { type: 'button', class: 'btn small', title: 'Mover a la izquierda', 'aria-label': 'Mover a la izquierda', onclick: () => move(i, -1) }, '◀'),
           h('button', { type: 'button', class: 'btn small', title: 'Editar / marcar', 'aria-label': 'Editar', onclick: () => edit(p) }, icon('edit', { size: 17 })),
@@ -74,6 +74,15 @@ export function photosField(report, category, ro, dc = () => ({}), opts = {}) {
           h('button', { type: 'button', class: 'btn small danger', title: 'Borrar', 'aria-label': 'Borrar', onclick: () => remove(p) }, icon('trash', { size: 17 })),
           h('button', { type: 'button', class: 'btn small', title: 'Mover a la derecha', 'aria-label': 'Mover a la derecha', onclick: () => move(i, 1) }, '▶'))));
     });
+  }
+
+  // v2.33: interruptor «Para el cliente» (verde = va en la versión para el cliente). La misma foto puede verse también
+  // en la tarjeta de su equipo: al cambiarlo se avisa a las demás cuadrículas del informe para que se pongan al día.
+  function clientSwitch(p) {
+    if (!opts.client) return null;
+    const inp = h('input', { type: 'checkbox', role: 'switch', checked: !!opts.client.get(p), disabled: ro, 'aria-label': 'Para el cliente',
+      onchange: (e) => { opts.client.set(p, e.target.checked); window.dispatchEvent(new CustomEvent('photos-changed', { detail: { reportId: report.id } })); } });
+    return h('label', { class: `switch ph-client${ro ? ' dis' : ''}` }, inp, h('span', { class: 'track' }, h('span', { class: 'thumb' })), h('span', { class: 'sw-label' }, 'Para el cliente'));
   }
 
   // v2.32: modo «Seleccionar» (como la galería del móvil): fotos en pequeño, tocar marca o desmarca, borrar las marcadas

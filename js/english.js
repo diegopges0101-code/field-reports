@@ -1,5 +1,6 @@
 import { TEMPLATES, allFields, docTitle, jobType, modality, JOB_TYPES } from './templates.js';
-import { PHOTO_ORDER, photoSectionTitle, customTitle } from './photo-sections.js';
+import { PHOTO_ORDER, photoSectionTitle, customTitle, sectionName } from './photo-sections.js';
+import { clientFilter } from './photo-client.js';
 import { photoElements, elementPhotoRank, PHOTO_SERIAL, STAGES } from './elements.js';
 import { LOG_KIND, logPeople, logTotals, sortedLog, entryHasContent, hoursOf, fmtHours, entryAuthor } from './worklog.js';
 import { oneValue, bandText } from './multi.js';
@@ -856,9 +857,19 @@ export function buildDoc(ctx) {
     // v2.14: las fotos ligadas a un equipo van en el grupo de ese equipo (antes que las categorías); el resto, por categoría como siempre
     const elements = photoElements(report.type, d);
     const elIndex = new Map(elements.map((e, i) => [e.id, i]));
-    const groupKey = (p) => (p.equipment_id && elIndex.has(p.equipment_id) ? `eq:${p.equipment_id}` : p.category);
+    // v2.33: tipo de PDF. «photos»: solo fotos, por apartados (con su equipo solo la foto del equipo y la del nº de serie);
+    // «equipment»: solo las fotos de un equipo, con el apartado en el pie. Los dos, sin texto, resumen ni firmas.
+    const pdfKind = ['photos', 'equipment'].includes(ctx.pdf?.kind) ? ctx.pdf.kind : 'full';
+    const oneEl = pdfKind === 'equipment' && elIndex.has(ctx.pdf.equipmentId) ? ctx.pdf.equipmentId : null;
+    const linked = (p) => p.equipment_id && elIndex.has(p.equipment_id);
+    const groupKey = pdfKind === 'photos'
+        ? (p) => (linked(p) && elementPhotoRank(p) < 2 ? `eq:${p.equipment_id}` : p.category)
+        : (p) => (linked(p) ? `eq:${p.equipment_id}` : p.category);
+    // la versión para el cliente solo lleva las fotos con «Para el cliente» encendido (la Visita previa, todas)
+    let shown = clientFilter(report.type, d, photos, internal ? 'internal' : 'client');
+    if (pdfKind === 'equipment') shown = oneEl ? shown.filter((p) => p.equipment_id === oneEl) : [];
     const groups = new Map();
-    [...photos].sort((a, b) => a.sort - b.sort).forEach((p) => {
+    [...shown].sort((a, b) => a.sort - b.sort).forEach((p) => {
         const key = groupKey(p);
         const g = groups.get(key) ?? [];
         const legend = (p.annots ?? []).filter((a) => a.type === 'number' && a.text?.trim())
@@ -868,7 +879,10 @@ export function buildDoc(ctx) {
         let caption = [tx(`photo.${p.id}`, p.caption, 'pie de foto'), legend].filter(Boolean).join(' — ');
         if (!caption && p.category === PHOTO_SERIAL) caption = 'Serial number label';
         if (STAGES.some((s) => s.v === p.stage)) caption = [p.stage, caption].filter(Boolean).join(' – ');
-        g.push({ id: p.id, caption, path: p.path, rank: elementPhotoRank(p) });
+        if (pdfKind === 'equipment') caption = [sectionName(p.category), caption].filter(Boolean).join(' – ');
+        // en el PDF de un equipo, después de la foto del equipo y la del nº de serie, por orden de apartado
+        const sec = PHOTO_ORDER.indexOf(p.category);
+        g.push({ id: p.id, caption, path: p.path, rank: pdfKind === 'equipment' ? elementPhotoRank(p) * 100 + (sec < 0 ? 99 : sec) : elementPhotoRank(p) });
         groups.set(key, g);
     });
     const groupOrder = ([k]) => (k.startsWith('eq:') ? [0, elIndex.get(k.slice(3))] : [1, PHOTO_ORDER.indexOf(k)]);
@@ -901,8 +915,9 @@ export function buildDoc(ctx) {
         // v2.25: blanco, negro y grises por defecto; azul solo para clientes de gobierno
         palette: d.gov === true ? 'original' : 'gris',
         network,
-        sections,
-        summary,
+        pdfKind,
+        sections: pdfKind === 'full' ? sections : [],
+        summary: pdfKind === 'full' ? summary : [],
         photoGroups: [...groups.entries()].sort((a, b) => { const [x0, x1] = groupOrder(a), [y0, y1] = groupOrder(b); return x0 - y0 || x1 - y1; })
             .map(([key, ph]) => {
                 // v2.30: título según el tipo de trabajo, o el que le puso el informe (traducido como un pie de foto)
@@ -918,10 +933,11 @@ export function buildDoc(ctx) {
         result,
         // v2.21: firmas (cliente y técnico o encargado). Solo si se firmó: los informes de antes salen igual que siempre
         signatures: [['sign_client', 'Customer'], ['sign_staff', 'Technician / Site Lead']]
-            .filter(([k]) => visible(k) && isSigned(d[k]))
+            .filter(([k]) => pdfKind === 'full' && visible(k) && isSigned(d[k]))
             .map(([k, who]) => ({ who, name: oneLine(d[k].name), role: oneLine(d[k].role), signedText: signedText(d[k].at), sig: { v: d[k].v, w: d[k].w, h: d[k].h, d: d[k].d } })),
         warnings: [...warnings],
-        fileName: pdfFileName({ kind: report.type, internal, caseNo: (d.ns_case ?? '').trim(), siteCode, siteName, number: report.number ?? '' }),
+        fileName: pdfFileName({ kind: report.type, internal, caseNo: (d.ns_case ?? '').trim(), siteCode, siteName, number: report.number ?? '',
+            variant: pdfKind === 'photos' ? 'PHOTOS' : pdfKind === 'equipment' && oneEl ? `PHOTOS - ${elements[elIndex.get(oneEl)].enHead.toUpperCase()}` : '' }),
     };
 }
 // v2.21: firmas (sin depender del panel de firma: este archivo también se usa fuera del navegador)
@@ -942,7 +958,7 @@ export function pdfFileName(m) {
     const prefix = m.kind === 'survey' ? 'SURVEY' : 'REPORT';
     const site = [m.siteCode, m.siteName].filter(Boolean).join(' - ') || m.number || '';
     const head = m.internal && m.caseNo ? `${prefix} CASE ${m.caseNo}` : prefix;
-    return clean(`${head} - ${site}`) + (m.internal ? '_FULL' : '') + '.pdf';
+    return clean(`${head} - ${site}${m.variant ? ` - ${m.variant}` : ''}`) + (m.internal ? '_FULL' : '') + '.pdf';
 }
 // ---------- Email ----------
 export function emailSubject(m) {

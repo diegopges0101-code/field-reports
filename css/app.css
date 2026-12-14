@@ -1001,6 +1001,10 @@ details.el-group .el-sub { font-weight: 400; }
 .photos.selecting .photo.ph-sel > img, .photos.selecting .photo.ph-sel > .ph-empty { aspect-ratio: 1 / 1; width: 100%; border-radius: 7px; }
 .photos.selecting .photo.ph-sel.on { border-color: var(--blue2); }
 .photos.selecting .photo.ph-sel.on > img { opacity: .8; }
+/* v2.33: interruptor «Para el cliente» en cada foto: verde cuando va al cliente */
+.photo .switch.ph-client { min-height: 30px; }
+.photo .switch.ph-client .sw-label { min-width: 0; }
+.switch.ph-client input:checked + .track { background: #16a34a; }
 .ph-check { position: absolute; top: 5px; right: 5px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
   background: var(--blue2); color: #fff; box-shadow: 0 0 0 2px #fff; }
 

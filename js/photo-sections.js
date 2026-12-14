@@ -4,6 +4,12 @@
 /** Orden de los apartados en el PDF (las fotos ligadas a un equipo van antes). Los equipos dejados, al final. */
 export const PHOTO_ORDER = ['EXISTING', 'EXTERIOR BEFORE', 'INTERIOR BEFORE', 'EXTERIOR', 'INTERIOR', 'GENERAL', 'SKY VIEW', 'SPEED TESTS', 'MATERIAL LEFT ON SITE'];
 
+// v2.33: nombre corto del apartado en inglés, para el pie de cada foto del PDF de un equipo
+const SECTION_EN = { EXISTING: 'Existing', 'EXTERIOR BEFORE': 'Exterior (before)', 'INTERIOR BEFORE': 'Interior (before)', EXTERIOR: 'Exterior', INTERIOR: 'Interior',
+  GENERAL: 'General', 'SKY VIEW': 'Sky view', 'SPEED TESTS': 'Speed tests', 'MATERIAL LEFT ON SITE': 'Material left on site' };
+/** «Exterior (before)»; las fotos del equipo y del nº de serie (y cualquier otra) no llevan apartado. */
+export const sectionName = (category) => SECTION_EN[category] || '';
+
 const BEFORE = { installation: 'BEFORE INSTALLATION', maintenance: 'AS FOUND, BEFORE REPAIR', decommission: 'BEFORE REMOVAL' };
 const AFTER = { maintenance: 'AFTER REPAIR', decommission: 'AFTER REMOVAL' };
 
