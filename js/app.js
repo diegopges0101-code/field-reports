@@ -11,6 +11,7 @@ import { listView, defaultList } from './views/list.js';
 import { ROLE_LABEL, teamsOnServer } from './teams.js';
 import { can, canRoute } from './perms.js';
 import { versionGte } from './elements.js';
+import { tools, isDesktop } from './starlink-tools.js'; // v2.35: extensión de pruebas Starlink (solo ordenador)
 
 const chatOn = () => versionGte(state.serverVersion, '2.15.0'); // v2.27: chat interno
 
@@ -24,6 +25,7 @@ const VIEWS = {
   teams: () => import('./views/teams.js'),
   stats: () => import('./views/stats.js'),
   chat: () => import('./views/chat.js'), // v2.27
+  starlink: () => import('./views/starlink-tools.js'), // v2.35
 };
 const idle = (fn, ms = 1500) => setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 5000 }) : fn()), ms);
 
@@ -48,6 +50,15 @@ function langPicker(cls = '') {
     Object.entries(LANGS).map(([k, l]) => h('button', { type: 'button', class: k === lang() ? 'on' : '', title: l.name, 'aria-label': l.name, onclick: () => setLang(k) }, l.short)));
 }
 
+/** v2.35: «Starlink tools». Con la extensión abre su panel; en un ordenador sin ella, la página para instalarla; en el móvil no sale. */
+function starlinkMenuItem(close) {
+  try {
+    if (tools.available()) return h('button', { onclick: async () => { close(); (await VIEWS.starlink()).openStarlinkTools(); } }, icon('chart'), 'Starlink tools');
+    if (isDesktop()) return h('button', { onclick: () => { close(); location.hash = '#/starlink-tools'; } }, icon('chart'), 'Starlink tools');
+  } catch { /* sin entrada */ }
+  return null;
+}
+
 function openMenu() {
   const close = () => { back.remove(); menu.remove(); };
   const back = h('div', { class: 'menu-back', onclick: close });
@@ -55,6 +66,7 @@ function openMenu() {
     h('div', { class: 'who' }, state.user?.name, h('br'), h('span', { class: 'tiny' }, ROLE_LABEL[state.user?.role] || '')),
     navLinks(),
     h('div', { class: 'menu-lang' }, h('span', {}, 'Idioma'), langPicker()),
+    starlinkMenuItem(close),
     h('button', { onclick: () => { close(); sync(); toast('Sincronizando…'); } }, icon('sync'), 'Sincronizar ahora'),
     h('button', { onclick: () => { close(); logout(); } }, icon('logout'), 'Salir'),
     h('div', { class: 'who tiny', style: { borderBottom: 0, borderTop: '1px solid #eef0f3', marginTop: '4px' } }, `v${APP_VERSION}`));
@@ -187,6 +199,7 @@ async function route() {
     else if (hash === '#/admin/users') { loading(page); await (await VIEWS.admin()).usersView(page); }
     else if (hash === '#/teams' || hash === '#/admin/teams') { loading(page); await (await VIEWS.teams()).teamsView(page); }
     else if (hash === '#/admin/catalog') { loading(page); await (await VIEWS.admin()).catalogView(page); }
+    else if (hash === '#/starlink-tools') { (await VIEWS.starlink()).starlinkToolsView(page); }
     else if (hash === '#/admin/company') { loading(page); await (await VIEWS.admin()).companyView(page); }
     else await listView(page);
   } catch (e) {
