@@ -50,11 +50,11 @@ function langPicker(cls = '') {
     Object.entries(LANGS).map(([k, l]) => h('button', { type: 'button', class: k === lang() ? 'on' : '', title: l.name, 'aria-label': l.name, onclick: () => setLang(k) }, l.short)));
 }
 
-/** v2.35: «Starlink tools». Con la extensión abre su panel; en un ordenador sin ella, la página para instalarla; en el móvil no sale. */
+/** v2.35: «Orbius Test Starlink» (extensión de pruebas Starlink). En un ordenador abre su panel en una pestaña nueva
+ *  o, si no está instalada, la página para instalarla; en el móvil no sale. */
 function starlinkMenuItem(close) {
   try {
-    if (tools.available()) return h('button', { onclick: async () => { close(); (await VIEWS.starlink()).openStarlinkTools(); } }, icon('chart'), 'Starlink tools');
-    if (isDesktop()) return h('button', { onclick: () => { close(); location.hash = '#/starlink-tools'; } }, icon('chart'), 'Starlink tools');
+    if (tools.available() || isDesktop()) return h('button', { onclick: async () => { close(); (await VIEWS.starlink()).openStarlinkTools(); } }, icon('chart'), 'Orbius Test Starlink');
   } catch { /* sin entrada */ }
   return null;
 }
@@ -199,7 +199,7 @@ async function route() {
     else if (hash === '#/admin/users') { loading(page); await (await VIEWS.admin()).usersView(page); }
     else if (hash === '#/teams' || hash === '#/admin/teams') { loading(page); await (await VIEWS.teams()).teamsView(page); }
     else if (hash === '#/admin/catalog') { loading(page); await (await VIEWS.admin()).catalogView(page); }
-    else if (hash === '#/starlink-tools') { (await VIEWS.starlink()).starlinkToolsView(page); }
+    else if (hash === '#/starlink-tools') { await (await VIEWS.starlink()).starlinkToolsView(page); }
     else if (hash === '#/admin/company') { loading(page); await (await VIEWS.admin()).companyView(page); }
     else await listView(page);
   } catch (e) {

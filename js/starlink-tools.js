@@ -1,12 +1,20 @@
-// «Starlink tools»: la extensión del navegador (copia de Dishylink) que prueba
+// «Orbius Test Starlink»: la extensión del navegador (copia de Dishylink) que prueba
 // la antena y el router Starlink. La app solo sabe si está instalada y le pide
 // abrirse; no recibe ningún dato. Nada de aquí lanza errores: si la extensión
 // falla o no está, la app sigue igual.
 
+/** Nombre de la herramienta (el de la extensión en Chrome). */
+export const TOOL_NAME = 'Orbius Test Starlink';
+/** Identificador fijo de la extensión (clave pública en su manifest). */
+export const EXT_ID = 'kbfeokcfpignnndkbbnbcpamcnbhbodm';
+/** Su panel: se puede abrir en una pestaña desde la app. */
+export const DASHBOARD_URL = `chrome-extension://${EXT_ID}/dashboard.html`;
+const PROBE_URL = `chrome-extension://${EXT_ID}/icon/16.png`;
+
 /** Enlace de la tienda de Chrome cuando la extensión esté publicada (vacío = aún no). */
 export const STORE_URL = '';
 /** La extensión ya construida, publicada junto a la app (instalación a mano). */
-export const ZIP_URL = 'tools/starlink-tools.zip';
+export const ZIP_URL = 'tools/orbius-test-starlink.zip';
 
 /** ¿Navegador de ordenador? (un iPad que dice ser Mac cuenta como móvil) */
 export function isDesktop(nav = globalThis.navigator) {
@@ -31,11 +39,11 @@ export function browserKind(nav = globalThis.navigator) {
 /** Pasos para instalarla a mano desde el zip (Windows y Mac). */
 export function installSteps() {
   return [
-    'Unzip the downloaded file into a folder you will keep (for example Documents › Starlink tools). Don\'t delete that folder later.',
+    'Unzip the downloaded file into a folder you will keep (for example Documents › Orbius Test Starlink). Don\'t delete that folder later.',
     'Open the extensions page: type chrome://extensions in Chrome, or edge://extensions in Edge, in the address bar.',
     'Turn on «Developer mode» (top right in Chrome, left side in Edge).',
     'Click «Load unpacked» and choose the folder from step 1.',
-    'Come back to Field Reports and reload the page. «Starlink tools» in the menu now opens the tests.',
+    'Come back to Field Reports. «Orbius Test Starlink» in the menu now opens the tests in a new tab.',
   ];
 }
 
@@ -71,7 +79,21 @@ export function createTools(win = globalThis.window, { openTimeoutMs = 3000 } = 
       win.postMessage({ type: 'fr-sl-open', v: 1 }, win.location?.origin || '*');
     } catch { finish('no-response'); }
   });
-  return { available, open };
+  /** ¿Está instalada? (pregunta a la extensión en ese momento; no hace falta recargar la app) */
+  const probe = async () => {
+    try { const r = await win.fetch(PROBE_URL, { cache: 'no-store' }); return !!r?.ok; } catch { return false; }
+  };
+  /** Abre el panel en una pestaña nueva; si el navegador la bloquea, se lo pide a la extensión. */
+  const launch = async () => {
+    try {
+      if (!(await probe())) return available() ? await open() : 'not-installed';
+      let tab = null;
+      try { tab = win.open(DASHBOARD_URL, '_blank'); } catch { tab = null; }
+      if (tab) { try { tab.opener = null; } catch { /* nada */ } return 'opened'; }
+      return await open();
+    } catch { return 'no-response'; }
+  };
+  return { available, open, probe, launch };
 }
 
 /** La de la app, creada al cargar para no perder el anuncio de la extensión. */
@@ -80,4 +102,6 @@ try { if (globalThis.window) instance = createTools(globalThis.window); } catch 
 export const tools = {
   available: () => { try { return !!instance?.available(); } catch { return false; } },
   open: () => (instance ? instance.open() : Promise.resolve('no-response')),
+  launch: () => (instance ? instance.launch() : Promise.resolve('no-response')),
+  probe: () => (instance ? instance.probe() : Promise.resolve(false)),
 };
