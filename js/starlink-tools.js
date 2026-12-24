@@ -15,6 +15,19 @@ const PROBE_URL = `chrome-extension://${EXT_ID}/icon/16.png`;
 export const STORE_URL = '';
 /** La extensión ya construida, publicada junto a la app (instalación a mano). */
 export const ZIP_URL = 'tools/orbius-test-starlink.zip';
+/** Versión que lleva ese zip: se cambia a la vez que él. */
+export const TOOL_VERSION = '1.4.0';
+
+/** ¿La versión instalada es anterior a la publicada? Si no se sabe cuál es, no se molesta. */
+export function isOutdated(installed, latest = TOOL_VERSION) {
+  const parts = (v) => (/^\d+(\.\d+)*$/.test(String(v || '')) ? String(v).split('.').map(Number) : null);
+  const a = parts(installed), b = parts(latest);
+  if (!a || !b) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+  }
+  return false;
+}
 
 /** ¿Navegador de ordenador? (un iPad que dice ser Mac cuenta como móvil) */
 export function isDesktop(nav = globalThis.navigator) {
@@ -47,6 +60,16 @@ export function installSteps() {
   ];
 }
 
+/** Pasos para pasar a la versión nueva sin perder nada (la extensión es la misma). */
+export function updateSteps() {
+  return [
+    'Unzip the downloaded file into the same folder you used before, replacing the old files.',
+    'Open the extensions page: type chrome://extensions in Chrome, or edge://extensions in Edge, in the address bar.',
+    `Click the reload arrow on the ${TOOL_NAME} card.`,
+    'Come back here and reload this page.',
+  ];
+}
+
 export function createTools(win = globalThis.window, { openTimeoutMs = 3000 } = {}) {
   let heard = false;
   try {
@@ -58,6 +81,10 @@ export function createTools(win = globalThis.window, { openTimeoutMs = 3000 } = 
   } catch { /* nada */ }
   const available = () => {
     try { return heard || !!win.document?.documentElement?.dataset?.frSlTools; } catch { return false; }
+  };
+  /** Versión instalada, si la extensión la anunció al cargar la página; '' si no se sabe. */
+  const version = () => {
+    try { return String(win.document?.documentElement?.dataset?.frSlTools || ''); } catch { return ''; }
   };
   /** Pide abrir el panel. 'opened' si la ventana pierde el foco (se abrió la de la extensión). */
   const open = () => new Promise((resolve) => {
@@ -93,7 +120,7 @@ export function createTools(win = globalThis.window, { openTimeoutMs = 3000 } = 
       return await open();
     } catch { return 'no-response'; }
   };
-  return { available, open, probe, launch };
+  return { available, version, open, probe, launch };
 }
 
 /** La de la app, creada al cargar para no perder el anuncio de la extensión. */
@@ -101,6 +128,7 @@ let instance = null;
 try { if (globalThis.window) instance = createTools(globalThis.window); } catch { instance = null; }
 export const tools = {
   available: () => { try { return !!instance?.available(); } catch { return false; } },
+  version: () => (instance ? instance.version() : ''),
   open: () => (instance ? instance.open() : Promise.resolve('no-response')),
   launch: () => (instance ? instance.launch() : Promise.resolve('no-response')),
   probe: () => (instance ? instance.probe() : Promise.resolve(false)),
