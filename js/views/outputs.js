@@ -1,4 +1,4 @@
-import { serialWarnings, photoElements, elementName } from '../elements.js';
+import { serialWarnings, photoElements, elementName, versionGte } from '../elements.js';
 import { clientFilter, equipmentCounts } from '../photo-client.js';
 import { icon } from '../svg.js';
 import * as UI from '../ui.js';
@@ -11,7 +11,8 @@ import { state, listPhotos, ensurePhotoData, sync, pendingCount, removeReport, s
 import { TEMPLATES, missingRequired } from '../templates.js';
 import { tr } from '../i18n.js';
 import { buildDoc, emailSubject, emailBody, whatsappText, pdfFileName } from '../english.js';
-import { teamsOnServer, leadsReport, dotParts } from '../teams.js';
+import { teamsOnServer, leadsReport, reportPeople, dotParts } from '../teams.js';
+import { reviewContacts, notifiedLines, REVIEW_MAIL_SERVER } from '../review-notify.js';
 import { can } from '../perms.js';
 import { userMailOn, sendMail, draftMail } from '../mailer.js';
 import { buildPdf } from '../pdf.js';
@@ -331,7 +332,7 @@ export function outputsStep(r, { onChanged }) {
         const pend = await pendingCount();
         const cur = await idb.get('reports', r.id);
         if (cur?.dirty || cur?.isNew) throw new Error('Hay cambios sin subir. Necesitas conexión para cambiar el estado.');
-        const res = await api('setStatus', { id: r.id, status: to, ...extra });
+        const { notified, ...res } = await api('setStatus', { id: r.id, status: to, ...extra });
         await idb.put('reports', { ...res, dirty: false, base: { data: res.data, english: res.english } });
         if (to === 'issued') {
           const { blob, model: m } = await generatePdf(res);
@@ -341,14 +342,29 @@ export function outputsStep(r, { onChanged }) {
         } else toast('Estado actualizado');
         void pend;
         await onChanged();
+        const told = notifiedLines(notified); // v2.36: a quién se ha avisado (la página se recarga al cerrar la ventana)
+        if (told.length) await new Promise((ok) => { const m = modal('Enviado a revisión', h('div', { class: 'stack' }, told.map((x) => h('p', {}, x))), [h('button', { class: 'btn primary', onclick: () => m.close() }, 'Aceptar')], { onClose: ok }); });
         location.reload();
       } catch (e) { toast(e.message); }
       done();
     };
+    /** v2.36: antes de enviarlo a revisión, a quién se avisa por correo: los jefes de equipo, siempre; los supervisores, si se marcan. */
+    const askReview = (btn) => {
+      if (!versionGte(state.serverVersion, REVIEW_MAIL_SERVER)) return change(btn, 'ready_for_review');
+      const c = reviewContacts(reportPeople(r), { people: state.people, teams: state.teams || [], me: u.id, reportBosses: r.data?.supervisor?.ids || [] });
+      const boxes = c.bosses.map((p) => ({ id: p.id, name: p.name, input: h('input', { type: 'checkbox', checked: c.checked.has(p.id) }) }));
+      const m = modal('Enviar a revisión', h('div', { class: 'review-to' },
+        c.leads.length
+          ? [h('div', { class: 'label' }, 'Se avisará por correo a'), c.leads.map((p) => h('div', { class: 'to-fixed' }, icon('check', { size: 18 }), h('strong', { 'data-nt': '' }, p.name), h('span', { class: 'muted small' }, 'Jefe de equipo')))]
+          : h('p', { class: 'muted' }, 'Este informe no tiene otro jefe de equipo a quien avisar.'),
+        boxes.length ? [h('div', { class: 'label' }, c.leads.length ? 'Avisar también a (opcional)' : 'Avisar por correo a'), boxes.map((b) => h('label', { class: 'checkbox' }, b.input, h('span', { 'data-nt': '' }, b.name)))] : null),
+        [h('button', { class: 'btn', onclick: () => m.close() }, 'Cancelar'),
+          h('button', { class: 'btn primary', onclick: () => { m.close(); change(btn, 'ready_for_review', { notify: boxes.filter((b) => b.input.checked).map((b) => b.id) }); } }, 'Enviar a revisión')]);
+    };
     const actions = [];
     // con equipos (servidor 2.6.0) siempre se puede enviar a revisión: así cuenta como «Terminado»
     if ((teams ? ['assigned', 'draft', 'changes_requested'] : needApproval ? ['draft', 'changes_requested'] : []).includes(r.status))
-      actions.push(h('button', { class: 'btn', onclick: (e) => change(e.target, 'ready_for_review') }, 'Enviar a revisión'));
+      actions.push(h('button', { class: 'btn', onclick: (e) => askReview(e.currentTarget) }, 'Enviar a revisión'));
     if ((boss && (review || atSup)) || (lead && review)) {
       actions.push(h('button', { class: 'btn', onclick: (e) => change(e.target, 'approved') }, 'Aprobar'));
       actions.push(h('button', { class: 'btn', onclick: async (e) => { const c = await promptBox('Pedir correcciones', '¿Qué hay que corregir?'); if (c) change(e.target, 'changes_requested', { comment: c }); } }, 'Pedir correcciones'));

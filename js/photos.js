@@ -7,7 +7,7 @@ import { PHOTO_EQUIPMENT, PHOTO_SERIAL, STAGES, elementPhotoRank, elementName } 
 import { tr } from './i18n.js';
 import { thumbFor } from './annot.js';
 import { openAssistant, aiEnabled } from './ai.js';
-import { toggleSel, allSel, deleteSummary, deleteConsequence } from './photo-select.js';
+import { toggleSel, allSel, deleteSummary, deleteConsequence, assignPlan } from './photo-select.js';
 
 // El editor de fotos se carga al abrirlo: si no llega (sin conexión durante una actualización a medias), solo falla
 // abrir el editor, no la app. El reintento lo pide con otra URL porque el navegador recuerda la carga fallida de cada URL.
@@ -104,6 +104,7 @@ export function photosField(report, category, ro, dc = () => ({}), opts = {}) {
       h('strong', {}, `${s.count} seleccionada(s)`),
       h('button', { type: 'button', class: 'btn small', onclick: () => { sel = allSel(photos); draw(); } }, 'Todas'),
       h('button', { type: 'button', class: 'btn small', onclick: () => { sel = null; draw(); } }, 'Cancelar')));
+    if (opts.elements?.().length) selFoot.appendChild(h('button', { type: 'button', class: 'btn', disabled: !s.count, onclick: assignSel }, 'Asignar a…')); // v2.36
     selFoot.appendChild(h('button', { type: 'button', class: 'btn danger', disabled: !s.count, onclick: removeSel }, icon('trash', { size: 17 }), `Eliminar ${s.count} foto(s)`));
   }
   function selCard(p) {
@@ -144,6 +145,25 @@ export function photosField(report, category, ro, dc = () => ({}), opts = {}) {
     for (const p of s.photos) await deletePhoto(p); // igual que una a una
     const gone = new Set(s.photos.map((p) => p.id));
     photos = photos.filter((x) => !gone.has(x.id)); sel = null; draw();
+  }
+
+  /** v2.36: «Asignar a…»: lista de equipos del informe; al tocar uno, todas las marcadas pasan a ser suyas. */
+  function assignSel() {
+    const s = assignPlan(photos, sel);
+    if (!s.count) return;
+    const pick = async (id, name) => {
+      m.close();
+      const list = s.to(id);
+      for (const p of list) { p.equipment_id = id; await updatePhoto(p, { equipment_id: id }); } // igual que con el selector de cada foto
+      sel = null; await refresh();
+      toast(id ? `${s.count} foto(s) asignada(s) a ${name}` : `${s.count} foto(s) sin equipo`);
+    };
+    const row = (id, name, sub) => h('button', { type: 'button', class: `btn ph-assign${s.current === id ? ' on' : ''}`, onclick: () => pick(id, name) },
+      h('span', id ? { 'data-nt': '' } : {}, name), sub ? h('span', { class: 'muted small', 'data-nt': '' }, sub) : null, s.current === id ? icon('check', { size: 17 }) : null);
+    const m = modal(`Asignar ${s.count} foto(s) a…`, h('div', { class: 'ph-assign-list' },
+      opts.elements().map((el) => row(el.id, elementName(el, tr), el.sub)),
+      s.canClear ? row('', 'Sin equipo') : null),
+      [h('button', { type: 'button', class: 'btn', onclick: () => m.close() }, 'Cancelar')]);
   }
 
   // Equipo al que pertenece la foto (las de «Equipo» y «Nº de serie» no pueden quedarse sin equipo)

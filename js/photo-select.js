@@ -1,5 +1,6 @@
 // v2.32: seleccionar varias fotos de un apartado (como la galería de un móvil) y lo que supone borrarlas.
 // Reglas puras, sin pantalla: también servirán para elegir qué fotos van al cliente.
+import { PHOTO_EQUIPMENT, PHOTO_SERIAL } from './elements.js';
 
 /** Marca o desmarca una foto; devuelve un conjunto nuevo (no cambia el de antes). */
 export function toggleSel(sel, id) {
@@ -27,4 +28,20 @@ export function deleteConsequence({ count, pending }) {
   if (!pending) return 'las fotos se borrarán de este informe y de la nube al sincronizar.';
   if (pending >= count) return 'las fotos se borrarán de este dispositivo (todavía no se habían subido).';
   return 'las fotos se borrarán de este informe y de la nube al sincronizar; las que aún no se habían subido, solo de este dispositivo.';
+}
+
+/**
+ * v2.36: asignar varias a un equipo. current: el equipo que ya comparten todas ('' = ninguno; null = distintos);
+ * canClear: si pueden quedarse sin equipo (las de «Equipo» y «Nº de serie», no); to(id): las que cambiarían.
+ */
+export function assignPlan(photos, sel) {
+  const list = photos.filter((p) => !p.deleted && sel.has(p.id));
+  const eq = (p) => p.equipment_id || '';
+  return {
+    photos: list,
+    count: list.length,
+    canClear: !list.some((p) => p.category === PHOTO_EQUIPMENT || p.category === PHOTO_SERIAL),
+    current: list.length && list.every((p) => eq(p) === eq(list[0])) ? eq(list[0]) : null,
+    to: (id) => list.filter((p) => eq(p) !== id),
+  };
 }
