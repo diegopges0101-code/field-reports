@@ -11,6 +11,10 @@ on:
   schedule:
     - cron: "17 */4 * * *"
   workflow_dispatch:
+  # Al publicar un cambio en este fichero se hace una copia en el momento.
+  push:
+    branches: [main]
+    paths: [".github/workflows/satellites.yml"]
 
 permissions:
   contents: write
