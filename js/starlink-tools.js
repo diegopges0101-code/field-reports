@@ -16,7 +16,7 @@ export const STORE_URL = '';
 /** La extensión ya construida, publicada junto a la app (instalación a mano). */
 export const ZIP_URL = 'tools/orbius-test-starlink.zip';
 /** Versión que lleva ese zip: se cambia a la vez que él. */
-export const TOOL_VERSION = '1.4.1';
+export const TOOL_VERSION = '1.4.2';
 
 /** ¿La versión instalada es anterior a la publicada? Si no se sabe cuál es, no se molesta. */
 export function isOutdated(installed, latest = TOOL_VERSION) {
